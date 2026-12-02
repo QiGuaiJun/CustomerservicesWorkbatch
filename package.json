@@ -1,0 +1,25 @@
+{
+  "name": "customer-service-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "客服智能工作台 — 以知识库为核心，AI 负责检索与组织表达",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @csw/server\" \"npm run dev -w @csw/web\"",
+    "dev:server": "npm run dev -w @csw/server",
+    "dev:web": "npm run dev -w @csw/web",
+    "build": "npm run build -w @csw/web",
+    "preview": "npm run preview -w @csw/web",
+    "typecheck": "npm run typecheck -w @csw/web && npm run typecheck -w @csw/server",
+    "seed": "npm run seed -w @csw/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,74 @@
+# ============================================================
+# 与 CLAUDE.md §7 保持一致：本文件是忽略规则基线
+# ============================================================
+
+# ---------- 密钥与环境 ----------
+.env
+.env.*
+!.env.example
+
+# AES 主密钥：用于加密模型 API Key，泄露等于 API Key 泄露
+data/.secret-key
+*.key
+*.pem
+
+# ---------- 依赖 ----------
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# ---------- 运行产物（目录结构保留，内容不入库）----------
+logs/*
+!logs/.gitkeep
+
+data/input/*
+!data/input/.gitkeep
+
+data/temp/*
+!data/temp/.gitkeep
+
+data/output/*
+!data/output/.gitkeep
+
+data/sqlite/*
+!data/sqlite/.gitkeep
+
+data/index/*
+!data/index/.gitkeep
+
+data/uploads/*
+!data/uploads/.gitkeep
+
+data/exchange/in/*
+data/exchange/out/*
+data/exchange/archive/*
+!data/exchange/in/.gitkeep
+!data/exchange/out/.gitkeep
+!data/exchange/archive/.gitkeep
+
+scripts/tmp/*
+!scripts/tmp/.gitkeep
+
+scripts/archive/*
+!scripts/archive/.gitkeep
+
+build/*
+!build/.gitkeep
+dist/
+*.log
+
+# ---------- 系统与编辑器 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/settings.example.json
+
+# ---------- 工具与本地产物 ----------
+# WorkBuddy 项目记忆目录：含内部决策记录与测试口令，不入库
+.workbuddy/

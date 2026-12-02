@@ -1,0 +1,366 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Col,
+  Empty,
+  Input,
+  List,
+  Modal,
+  Row,
+  Select,
+  Space,
+  Tag,
+  Typography,
+} from "antd";
+import {
+  CopyOutlined,
+  FileSearchOutlined,
+  SaveOutlined,
+  SendOutlined,
+  WarningOutlined,
+} from "@ant-design/icons";
+import { useSearchParams } from "react-router-dom";
+import { CATEGORIES, CHANNEL_LABEL, type AnswerResult, type Channel, type SearchHit } from "@csw/shared";
+import { api } from "@/features/api/client";
+import { hotQuestions, recentSearches } from "@/mock/data";
+
+const MODE_META: Record<AnswerResult["mode"], { label: string; color: string; tip: string }> = {
+  generated: { label: "AI 生成", color: "blue", tip: "基于已审核 QA 组织表达，非原文照搬，请核对后发送" },
+  excerpt: { label: "原文摘录", color: "gold", tip: "医疗相关：仅展示资料原文，未作改写与推断" },
+  rejected: { label: "无可依据", color: "red", tip: "未达到检索可信阈值，已拒绝生成" },
+};
+
+const MATCHED_LABEL: Record<SearchHit["matchedOn"], string> = {
+  question: "命中标准问题",
+  similar: "命中相似问法",
+  answer: "命中答案正文",
+  vector: "语义匹配",
+};
+
+export default function AskPage() {
+  const { message } = App.useApp();
+  const [searchParams] = useSearchParams();
+  const [query, setQuery] = useState(searchParams.get("q") ?? "");
+  const [loading, setLoading] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [answer, setAnswer] = useState<AnswerResult | null>(null);
+  const autoRan = useRef(false);
+
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [channel, setChannel] = useState<Channel>("wecom");
+  const [customerLabel, setCustomerLabel] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const copyText = async (text: string, label: string, hit?: SearchHit) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      message.success(`${label}已复制，可直接粘贴给客户`);
+      if (hit) {
+        void api
+          .adopt({ query, qaId: hit.qa.id, score: hit.score, matchedOn: hit.matchedOn })
+          .catch((err: unknown) => console.warn("[adopt] 记录采用失败", err));
+      }
+    } catch {
+      message.warning("浏览器阻止了剪贴板访问，请手动选中复制");
+    }
+  };
+
+  const runSearch = async (raw?: string) => {
+    const q = (raw ?? query).trim();
+    if (!q) {
+      message.warning("请先粘贴客户问题");
+      return;
+    }
+    if (raw) setQuery(raw);
+    setLoading(true);
+    setSearched(true);
+    try {
+      const res = await api.search(q);
+      setHits(res.hits);
+      setAnswer(res.answer);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "检索失败");
+      setHits([]);
+      setAnswer(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const initial = searchParams.get("q");
+    if (initial && !autoRan.current) {
+      autoRan.current = true;
+      void runSearch(initial);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  const saveConsultation = async () => {
+    if (!answer) return;
+    setSaving(true);
+    try {
+      const created = await api.createConsultation({
+        question: query,
+        channel,
+        customerLabel: customerLabel.trim() || null,
+        matchedQaIds: hits.slice(0, 3).map((h) => h.qa.id),
+        adoptedAnswer: answer.mode === "rejected" ? null : answer.text,
+      });
+      message.success(`已保存为咨询记录 ${created.no}`);
+      setSaveOpen(false);
+      setCustomerLabel("");
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Row gutter={16} align="top">
+      <Col span={5}>
+        <Card size="small" title="最近搜索" style={{ marginBottom: 16 }} styles={{ body: { padding: "8px 8px" } }}>
+          <List
+            size="small"
+            split={false}
+            dataSource={recentSearches}
+            renderItem={(item) => (
+              <List.Item style={{ padding: "4px 8px", cursor: "pointer", borderRadius: 4 }} onClick={() => setQuery(item)}>
+                <Space size={8}>
+                  <FileSearchOutlined style={{ color: "#8b95a5" }} />
+                  <span style={{ fontSize: 13 }}>{item}</span>
+                </Space>
+              </List.Item>
+            )}
+          />
+        </Card>
+
+        <Card size="small" title="常用问题" style={{ marginBottom: 16 }}>
+          <Space size={[6, 8]} wrap>
+            {hotQuestions.map((q) => (
+              <Tag key={q} style={{ cursor: "pointer", marginInlineEnd: 0 }} onClick={() => setQuery(q)}>
+                {q}
+              </Tag>
+            ))}
+          </Space>
+        </Card>
+
+        <Card size="small" title="知识分类">
+          <Space direction="vertical" size={2} style={{ width: "100%", fontSize: 13 }}>
+            {CATEGORIES.map((c) => (
+              <div key={c} style={{ padding: "5px 8px", borderRadius: 4, color: "#3d4653", cursor: "pointer" }}>
+                {c}
+              </div>
+            ))}
+          </Space>
+        </Card>
+      </Col>
+
+      <Col span={13} style={{ minWidth: 0 }}>
+        <Card size="small" style={{ marginBottom: 16 }}>
+          <Input.TextArea
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void runSearch();
+              }
+            }}
+            placeholder="粘贴客户原始问题，按 Ctrl + Enter 检索"
+            autoSize={{ minRows: 2, maxRows: 5 }}
+            style={{ fontSize: 14 }}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+            <span style={{ fontSize: 12, color: "#8b95a5" }}>检索范围为已审核、已发布的 QA，未审核内容不参与匹配</span>
+            <Space>
+              <Button
+                onClick={() => {
+                  setQuery("");
+                  setHits([]);
+                  setAnswer(null);
+                  setSearched(false);
+                }}
+              >
+                清空
+              </Button>
+              <Button type="primary" icon={<SendOutlined />} loading={loading} onClick={() => void runSearch()}>
+                检索
+              </Button>
+            </Space>
+          </div>
+        </Card>
+
+        {searched && answer && (
+          <Card
+            size="small"
+            style={{ marginBottom: 16 }}
+            title={
+              <Space size={8}>
+                <span>参考回复</span>
+                <Tag color={MODE_META[answer.mode].color} style={{ marginInlineEnd: 0 }}>
+                  {MODE_META[answer.mode].label}
+                </Tag>
+                {answer.provider && <span style={{ fontSize: 12, color: "#8b95a5" }}>{answer.provider}</span>}
+              </Space>
+            }
+            extra={
+              answer.mode !== "rejected" && (
+                <Space>
+                  <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(answer.text, "参考回复")}>
+                    复制
+                  </Button>
+                  <Button size="small" icon={<SaveOutlined />} onClick={() => setSaveOpen(true)}>
+                    保存为咨询记录
+                  </Button>
+                </Space>
+              )
+            }
+          >
+            <div style={{ fontSize: 12, color: "#8b95a5", marginBottom: 8 }}>{MODE_META[answer.mode].tip}</div>
+            <div className="qa-answer-text">{answer.text}</div>
+            {answer.degradedReason && !answer.medical && (
+              <div style={{ fontSize: 12, color: "#8f5a00", marginTop: 8 }}>已降级：{answer.degradedReason}</div>
+            )}
+            {answer.mode === "rejected" && (
+              <Alert
+                style={{ marginTop: 12 }}
+                type="warning"
+                showIcon
+                icon={<WarningOutlined />}
+                message="该问题暂无可靠知识依据"
+                description="建议转交专业人员确认；也可反馈为知识库缺口，由管理人员补充标准 QA 后进入检索。"
+                action={
+                  <Button size="small" onClick={() => message.success("已提交知识缺口，可在 QA 管理的待办中处理")}>
+                    反馈缺口
+                  </Button>
+                }
+              />
+            )}
+          </Card>
+        )}
+
+        {searched && (
+          <Card
+            size="small"
+            title={`标准问答匹配（${hits.length}）`}
+            extra={<span style={{ fontSize: 12, color: "#8b95a5" }}>按匹配度排序，弱相关结果已过滤</span>}
+          >
+            {hits.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配到已发布的 QA" />
+            ) : (
+              <Space direction="vertical" size={12} style={{ width: "100%" }}>
+                {hits.map((hit) => (
+                  <div key={hit.qa.id} style={{ border: "1px solid #eef0f3", borderRadius: 8, padding: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                      <Typography.Text strong style={{ fontSize: 14 }}>
+                        {hit.qa.question}
+                      </Typography.Text>
+                      <span
+                        style={{ fontSize: 12, color: hit.score >= 0.6 ? "#1D9E75" : "#BA7517", whiteSpace: "nowrap" }}
+                      >
+                        匹配度 {Math.round(hit.score * 100)}%
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#3d4653", lineHeight: 1.7, margin: "6px 0 10px" }}>
+                      {hit.qa.answer}
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                      <Space size={6} wrap>
+                        <Tag style={{ marginInlineEnd: 0 }}>{hit.qa.category}</Tag>
+                        <Tag color="success" style={{ marginInlineEnd: 0 }}>
+                          已发布
+                        </Tag>
+                        <span style={{ fontSize: 12, color: "#8b95a5" }}>
+                          {hit.qa.id} · {MATCHED_LABEL[hit.matchedOn]} · 更新于 {hit.qa.updatedAt.slice(0, 16)} · 采用{" "}
+                          {hit.qa.usedCount} 次
+                        </span>
+                      </Space>
+                      <Button
+                        size="small"
+                        icon={<CopyOutlined />}
+                        onClick={() => void copyText(hit.qa.answer, "标准答案", hit)}
+                      >
+                        复制答案
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </Space>
+            )}
+          </Card>
+        )}
+
+        {!searched && (
+          <Card size="small">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="粘贴客户问题后检索，将同时展示标准 QA、参考资料与 AI 参考话术"
+            />
+          </Card>
+        )}
+      </Col>
+
+      <Col span={6}>
+        <Card size="small" title="参考资料" style={{ marginBottom: 16 }}>
+          {answer && answer.citations.length > 0 ? (
+            <Space direction="vertical" size={12} style={{ width: "100%" }}>
+              {answer.citations.map((c, i) => (
+                <div key={c.qa.id}>
+                  <div style={{ fontSize: 12, color: "#5f6b7a", marginBottom: 4 }}>
+                    [{i + 1}] {c.qa.id} · {c.qa.category}
+                  </div>
+                  <div className="quote-block">{c.qa.answer}</div>
+                  {c.qa.isMedical && (
+                    <Tag color="gold" style={{ marginTop: 6 }}>
+                      医药资料 · 需专业确认
+                    </Tag>
+                  )}
+                </div>
+              ))}
+            </Space>
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="检索后显示引用来源" />
+          )}
+        </Card>
+
+        <Card size="small" title="关联商品" extra={<span style={{ fontSize: 12, color: "#8b95a5" }}>有赞</span>}>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="商品模块将在 M3 交付" />
+        </Card>
+      </Col>
+
+      <Modal
+        title="保存为咨询记录"
+        open={saveOpen}
+        onCancel={() => setSaveOpen(false)}
+        onOk={() => void saveConsultation()}
+        okText="保存"
+        confirmLoading={saving}
+      >
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          <div>
+            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 6 }}>咨询渠道</div>
+            <Select
+              value={channel}
+              style={{ width: "100%" }}
+              onChange={setChannel}
+              options={(Object.keys(CHANNEL_LABEL) as Channel[]).map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))}
+            />
+          </div>
+          <div>
+            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 6 }}>客户标识（可留空，建议脱敏）</div>
+            <Input value={customerLabel} onChange={(e) => setCustomerLabel(e.target.value)} placeholder="例如：陈**" />
+          </div>
+          <div style={{ fontSize: 12, color: "#8b95a5" }}>
+            将带入客户问题、匹配到的 QA 与参考回复，保存后可在咨询记录中标记处理状态。
+          </div>
+        </Space>
+      </Modal>
+    </Row>
+  );
+}
