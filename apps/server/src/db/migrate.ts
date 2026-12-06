@@ -166,4 +166,50 @@ export function migrate(): void {
     `);
     db.exec("PRAGMA user_version = 5");
   }
+
+  /**
+   * v6：M1 补齐项。
+   * - consultation.deleted_at：C10 软删除，保留审计痕迹，列表与统计一律排除
+   * - answer_feedback：G11 答案反馈，进知识盲区池（不准确/已过期/建议修改）
+   * - ai_call_log：G13 调用留痕，记录模型、Token、耗时，便于成本核算与排障
+   */
+  if (row.user_version < 6) {
+    const cols = db.prepare("PRAGMA table_info(consultation)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "deleted_at")) {
+      db.exec("ALTER TABLE consultation ADD COLUMN deleted_at TEXT");
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_consult_deleted ON consultation(deleted_at);
+
+      CREATE TABLE IF NOT EXISTS answer_feedback (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        type            TEXT NOT NULL,
+        query_text      TEXT NOT NULL,
+        answer_text     TEXT,
+        answer_mode     TEXT,
+        qa_id           TEXT,
+        consultation_no TEXT,
+        note            TEXT,
+        operator        TEXT NOT NULL,
+        handled         INTEGER NOT NULL DEFAULT 0,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_feedback_handled ON answer_feedback(handled, created_at);
+
+      CREATE TABLE IF NOT EXISTS ai_call_log (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        model_config_id   TEXT,
+        model_name        TEXT,
+        purpose           TEXT NOT NULL,
+        ok                INTEGER NOT NULL,
+        prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        duration_ms       INTEGER NOT NULL DEFAULT 0,
+        error_message     TEXT,
+        created_at        TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_log_created ON ai_call_log(created_at);
+    `);
+    db.exec("PRAGMA user_version = 6");
+  }
 }

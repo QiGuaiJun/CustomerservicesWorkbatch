@@ -74,6 +74,8 @@ export interface ConsultationItem {
   resolutionNote: string | null;
   createdAt: string;
   updatedAt: string;
+  /** 软删除时间；非空表示已删除（仅管理员可见，业务视图一律排除） */
+  deletedAt?: string | null;
 }
 
 export interface SearchHit {
@@ -115,4 +117,58 @@ export interface ApiError {
   error: string;
   message: string;
   details?: unknown;
+}
+
+/** G11 反馈类型。gap 是拒答时点的「知识缺口」，其余三种是答案已生成但质量有问题 */
+export const FEEDBACK_TYPES = ["inaccurate", "outdated", "suggest", "gap"] as const;
+export type FeedbackType = (typeof FEEDBACK_TYPES)[number];
+
+export const FEEDBACK_TYPE_LABEL: Record<FeedbackType, string> = {
+  inaccurate: "答案不准确",
+  outdated: "内容已过期",
+  suggest: "建议修改",
+  gap: "知识缺口",
+};
+
+export interface FeedbackItem {
+  id: number;
+  type: FeedbackType;
+  queryText: string;
+  answerText: string | null;
+  answerMode: string | null;
+  qaId: string | null;
+  consultationNo: string | null;
+  note: string | null;
+  operator: string;
+  handled: boolean;
+  createdAt: string;
+}
+
+/** B05 热门问题：近 N 天按问题原文精确聚合（不做聚类） */
+export interface HotQuestion {
+  question: string;
+  count: number;
+  lastAskedAt: string;
+}
+
+/** G13 调用留痕汇总 */
+export interface AiUsageSummary {
+  totalCalls: number;
+  successCalls: number;
+  failedCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  avgDurationMs: number;
+  byPurpose: Array<{ purpose: string; calls: number; tokens: number; avgDurationMs: number }>;
+  recent: Array<{
+    id: number;
+    modelName: string | null;
+    purpose: string;
+    ok: boolean;
+    promptTokens: number;
+    completionTokens: number;
+    durationMs: number;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
 }

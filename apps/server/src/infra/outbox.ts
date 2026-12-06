@@ -1,7 +1,11 @@
 import { nowText } from "@csw/shared";
 import { db } from "../db/client";
 
-export type OutboxOp = "insert" | "update";
+/**
+ * 软删除也走 outbox：WPS 侧需要知道「这条已作废」，
+ * 否则导出包永远缺一条，对账时会以为漏了数据。
+ */
+export type OutboxOp = "insert" | "update" | "delete";
 
 /**
  * 待导出标记（单向导出模型，见 ADR-001）。
