@@ -14,10 +14,15 @@
     "build": "npm run build -w @csw/web",
     "preview": "npm run preview -w @csw/web",
     "typecheck": "npm run typecheck -w @csw/web && npm run typecheck -w @csw/server",
-    "seed": "npm run seed -w @csw/server"
+    "seed": "npm run seed -w @csw/server",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "eval:retrieval": "tsx scripts/ops/eval_retrieval.ts"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.2",
+    "vitest": "^2.1.8"
   },
   "engines": {
     "node": ">=20"
