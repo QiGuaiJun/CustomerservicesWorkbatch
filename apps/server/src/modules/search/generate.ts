@@ -106,9 +106,14 @@ const MAX_ATTEMPTS = 2;
  */
 function attemptOnModel(messages: ChatMessage[], hits: SearchHit[]) {
   return async (resolved: {
-    provider: { chat: (m: ChatMessage[], o?: { temperature?: number }) => Promise<{ content: string }> };
+    provider: {
+      chat: (
+        m: ChatMessage[],
+        o?: { temperature?: number },
+      ) => Promise<{ content: string; usage?: { promptTokens: number; completionTokens: number } }>;
+    };
     model: string;
-  }): Promise<AttemptOutcome<{ text: string; citations: SearchHit[]; provider: string }>> => {
+  }): Promise<AttemptOutcome<{ text: string; citations: SearchHit[]; provider: string; usage?: { promptTokens: number; completionTokens: number } }>> => {
     let lastError = "";
     let lastRaw = "";
 
@@ -140,7 +145,7 @@ function attemptOnModel(messages: ChatMessage[], hits: SearchHit[]) {
 
         return {
           ok: true,
-          value: { text: payload.answer.trim(), citations, provider: resolved.model },
+          value: { text: payload.answer.trim(), citations, provider: resolved.model, usage: result.usage },
         };
       } catch (err) {
         // 传输层异常直接跳出重试循环，交给 failover 换模型
@@ -196,7 +201,9 @@ export async function generateAnswer(query: string, hits: SearchHit[]): Promise<
     { role: "user", content: buildUserPrompt(query, hits) },
   ];
 
-  const result = await withFailover("generate", attemptOnModel(messages, hits));
+  const result = await withFailover("generate", attemptOnModel(messages, hits), {
+    usageOf: (v) => v.usage,
+  });
 
   if (result.value) {
     return {

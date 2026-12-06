@@ -3,6 +3,7 @@ import { z } from "zod";
 import { HttpError } from "../../infra/http";
 import { currentAgent, requireManager } from "../../infra/auth";
 import { breakerStatus, resetBreaker } from "./failover";
+import { aiCallSummary } from "./ai-log.repo";
 import * as repo from "./model.repo";
 
 export const modelRoutes = Router();
@@ -48,6 +49,15 @@ modelRoutes.get("/breakers", (_req, res) => {
 modelRoutes.post("/breakers/:id/reset", (req, res) => {
   resetBreaker(req.params.id);
   res.json({ ok: true });
+});
+
+/**
+ * G13 调用留痕汇总：回答「这个月模型花了多少 Token、平均多慢、
+ * 是不是有模型在频繁失败」这三个运维问题。
+ */
+modelRoutes.get("/usage", (req, res) => {
+  const limit = Number.parseInt(typeof req.query.limit === "string" ? req.query.limit : "20", 10);
+  res.json(aiCallSummary(Number.isFinite(limit) ? Math.min(Math.max(limit, 1), 100) : 20));
 });
 
 modelRoutes.post("/", (req, res) => {

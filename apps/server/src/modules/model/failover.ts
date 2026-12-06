@@ -1,4 +1,5 @@
 import { breaker } from "../../infra/llm/breaker";
+import { recordAiCall } from "./ai-log.repo";
 import { listEnabledRows, toResolved, type ModelPurpose, type ResolvedProvider } from "./model.repo";
 
 /**
@@ -34,15 +35,21 @@ export interface FailoverResult<T> {
   reason: string | null;
 }
 
-export interface FailoverOptions {
+export interface FailoverOptions<T = unknown> {
   /** 只试这几个配置 id（调试/单模型测试用） */
   only?: string[];
+  /**
+   * 从成功结果里取出 Token 用量，供 G13 调用留痕使用。
+   * 做成回调而不是要求 T 带固定字段：生成与向量两类返回结构不同，
+   * 又不想为此给所有调用方加约束。
+   */
+  usageOf?: (value: T) => { promptTokens?: number; completionTokens?: number } | undefined;
 }
 
 export async function withFailover<T>(
   purpose: ModelPurpose,
   call: (resolved: ResolvedProvider) => Promise<AttemptOutcome<T>>,
-  options: FailoverOptions = {},
+  options: FailoverOptions<T> = {},
 ): Promise<FailoverResult<T>> {
   const rows = listEnabledRows(purpose).filter(
     (row) => !options.only || options.only.includes(row.id),
@@ -68,40 +75,71 @@ export async function withFailover<T>(
     try {
       const outcome = await call(resolved);
       if (outcome.ok) {
+        const durationMs = Date.now() - started;
         breaker.recordSuccess(row.id);
         attempts.push({
           configId: row.id,
           model: row.model,
           result: "ok",
-          durationMs: Date.now() - started,
+          durationMs,
+        });
+        const usage = options.usageOf?.(outcome.value);
+        recordAiCall({
+          modelConfigId: row.id,
+          modelName: row.model,
+          purpose,
+          ok: true,
+          promptTokens: usage?.promptTokens,
+          completionTokens: usage?.completionTokens,
+          durationMs,
         });
         return { value: outcome.value, resolved, attempts, reason: null };
       }
 
       lastError = outcome.error;
       if (outcome.transport) {
+        const durationMs = Date.now() - started;
         breaker.recordFailure(row.id, outcome.error);
         attempts.push({
           configId: row.id,
           model: row.model,
           result: "failed",
           error: outcome.error.slice(0, 160),
-          durationMs: Date.now() - started,
+          durationMs,
+        });
+        recordAiCall({
+          modelConfigId: row.id,
+          modelName: row.model,
+          purpose,
+          ok: false,
+          durationMs,
+          errorMessage: outcome.error,
         });
         console.warn(`[failover:${purpose}] ${row.name}(${row.model}) 调用失败，尝试下一个：${outcome.error}`);
       } else {
+        const durationMs = Date.now() - started;
         attempts.push({
           configId: row.id,
           model: row.model,
           result: "invalid",
           error: outcome.error.slice(0, 160),
-          durationMs: Date.now() - started,
+          durationMs,
+        });
+        // 内容不合格说明模型确实被调用并消耗了 Token，如实记为失败调用
+        recordAiCall({
+          modelConfigId: row.id,
+          modelName: row.model,
+          purpose,
+          ok: false,
+          durationMs,
+          errorMessage: `内容不可用：${outcome.error}`,
         });
         console.warn(`[failover:${purpose}] ${row.name}(${row.model}) 内容不可用，尝试下一个：${outcome.error}`);
       }
     } catch (err) {
       // 调用方抛异常一律视为传输层故障——能抛出来说明请求没走完
       const message = err instanceof Error ? err.message : "模型调用失败";
+      const durationMs = Date.now() - started;
       lastError = message;
       breaker.recordFailure(row.id, message);
       attempts.push({
@@ -109,7 +147,15 @@ export async function withFailover<T>(
         model: row.model,
         result: "failed",
         error: message.slice(0, 160),
-        durationMs: Date.now() - started,
+        durationMs,
+      });
+      recordAiCall({
+        modelConfigId: row.id,
+        modelName: row.model,
+        purpose,
+        ok: false,
+        durationMs,
+        errorMessage: message,
       });
       console.warn(`[failover:${purpose}] ${row.name}(${row.model}) 抛出异常，尝试下一个：${message}`);
     }

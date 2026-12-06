@@ -16,6 +16,14 @@ vi.mock("../model/model.repo", () => ({
 }));
 
 /**
+ * failover 会写调用留痕，而 ai-log.repo 依赖 node:sqlite。
+ * 单测只关心闸门行为，留痕换成空实现。
+ */
+vi.mock("../model/ai-log.repo", () => ({
+  recordAiCall: () => {},
+}));
+
+/**
  * search.service 会拉起 db/client → node:sqlite，单测不该依赖真实库，
  * 因此只补 generate.ts 实际用到的两个导出：阈值常量与 isReliable 判定。
  */

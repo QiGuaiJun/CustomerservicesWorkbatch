@@ -12,6 +12,7 @@ import { exchangeRoutes } from "./modules/exchange/exchange.routes";
 import { modelRoutes } from "./modules/model/model.routes";
 import { importRoutes } from "./modules/import/import.routes";
 import { indexRoutes } from "./modules/search/index.routes";
+import { feedbackRoutes } from "./modules/feedback/feedback.routes";
 
 export const app = express();
 
@@ -35,6 +36,7 @@ protectedApi.use("/exchange", exchangeRoutes);
 protectedApi.use("/models", modelRoutes);
 protectedApi.use("/import", importRoutes);
 protectedApi.use("/index", indexRoutes);
+protectedApi.use("/feedback", feedbackRoutes);
 app.use("/api", protectedApi);
 
 app.use((_req, res) => {

@@ -18,6 +18,32 @@ vi.mock("../../infra/llm/breaker", async () => {
   return { ...actual, breaker: new actual.CircuitBreaker() };
 });
 
+/** 留痕写入依赖 SQLite，单测里替换成内存数组，顺便断言「每次尝试都留痕」 */
+const loggedCalls: Array<{
+  configId?: string | null;
+  ok: boolean;
+  purpose: string;
+  promptTokens?: number;
+  completionTokens?: number;
+}> = [];
+vi.mock("./ai-log.repo", () => ({
+  recordAiCall: (input: {
+    modelConfigId?: string | null;
+    ok: boolean;
+    purpose: string;
+    promptTokens?: number;
+    completionTokens?: number;
+  }) => {
+    loggedCalls.push({
+      configId: input.modelConfigId,
+      ok: input.ok,
+      purpose: input.purpose,
+      promptTokens: input.promptTokens,
+      completionTokens: input.completionTokens,
+    });
+  },
+}));
+
 const { withFailover } = await import("./failover");
 const { breaker, FAILURE_THRESHOLD } = await import("../../infra/llm/breaker");
 
@@ -183,5 +209,48 @@ describe("withFailover", () => {
       return { ok: true, value: "x" };
     });
     expect(result.attempts[0].durationMs).toBeGreaterThanOrEqual(5);
+  });
+
+  /**
+   * G13 留痕的覆盖率断言：成功、失败、内容不合格都要留痕，熔断跳过则不留痕——
+   * 跳过意味着没发请求、没产生 Token 消耗，记进来只会让成本统计虚高。
+   */
+  describe("调用留痕", () => {
+    beforeEach(() => {
+      loggedCalls.length = 0;
+    });
+
+    it("成功调用记一条 ok", async () => {
+      await withFailover("generate", async () => ({ ok: true, value: "x" }));
+      expect(loggedCalls).toEqual([{ configId: "m1", ok: true, purpose: "generate" }]);
+    });
+
+    it("传输层失败记一条失败，并记录换到备用模型的成功调用", async () => {
+      await withFailover("generate", async (resolved) => {
+        if (resolved.configId === "m1") return { ok: false, error: "boom", transport: true };
+        return { ok: true, value: "x" };
+      });
+      expect(loggedCalls).toEqual([
+        { configId: "m1", ok: false, purpose: "generate" },
+        { configId: "m2", ok: true, purpose: "generate" },
+      ]);
+    });
+
+    it("熔断中跳过的模型不留痕", async () => {
+      for (let i = 0; i < FAILURE_THRESHOLD; i += 1) breaker.recordFailure("m1", "旧故障");
+      await withFailover("generate", async () => ({ ok: true, value: "x" }));
+      expect(loggedCalls).toEqual([{ configId: "m2", ok: true, purpose: "generate" }]);
+    });
+
+    it("通过 usageOf 取出 Token 用量写进留痕", async () => {
+      await withFailover(
+        "generate",
+        async () => ({ ok: true, value: { text: "hi", usage: { promptTokens: 123, completionTokens: 45 } } }),
+        { usageOf: (v) => v.usage },
+      );
+      expect(loggedCalls).toHaveLength(1);
+      expect(loggedCalls[0].promptTokens).toBe(123);
+      expect(loggedCalls[0].completionTokens).toBe(45);
+    });
   });
 });
