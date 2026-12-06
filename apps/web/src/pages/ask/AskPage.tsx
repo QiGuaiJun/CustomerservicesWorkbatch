@@ -23,9 +23,23 @@ import {
   WarningOutlined,
 } from "@ant-design/icons";
 import { useSearchParams } from "react-router-dom";
-import { CATEGORIES, CHANNEL_LABEL, type AnswerResult, type Channel, type SearchHit } from "@csw/shared";
-import { api } from "@/features/api/client";
+import {
+  CATEGORIES,
+  CHANNEL_LABEL,
+  type AnswerResult,
+  type Channel,
+  type FeedbackType,
+  type SearchHit,
+} from "@csw/shared";
+import { api, ApiError } from "@/features/api/client";
 import { hotQuestions, recentSearches } from "@/mock/data";
+
+/** 「答案有问题」的三种反馈，与后端 FEEDBACK_TYPES 对齐（gap 由拒答场景单独触发） */
+const FEEDBACK_ACTIONS: Array<{ type: FeedbackType; label: string }> = [
+  { type: "inaccurate", label: "不准确" },
+  { type: "outdated", label: "已过期" },
+  { type: "suggest", label: "建议修改" },
+];
 
 const MODE_META: Record<AnswerResult["mode"], { label: string; color: string; tip: string }> = {
   generated: { label: "AI 生成", color: "blue", tip: "基于已审核 QA 组织表达，非原文照搬，请核对后发送" },
@@ -54,6 +68,36 @@ export default function AskPage() {
   const [channel, setChannel] = useState<Channel>("wecom");
   const [customerLabel, setCustomerLabel] = useState("");
   const [saving, setSaving] = useState(false);
+  /** 反馈提交中的类型，用于按钮 loading；null 表示空闲 */
+  const [feedbackSending, setFeedbackSending] = useState<FeedbackType | null>(null);
+
+  /**
+   * G11 答案反馈。三种「答案有问题」+ 一种「知识缺口」，
+   * 全部落进 answer_feedback 表，由管理人员在待办里处理。
+   * 409 表示同一问题已在待办中——这是正常业务态，按提示处理即可，不当报错。
+   */
+  const submitFeedback = async (type: FeedbackType) => {
+    if (!answer) return;
+    setFeedbackSending(type);
+    try {
+      await api.createFeedback({
+        type,
+        queryText: query.trim(),
+        answerText: answer.text.slice(0, 2000),
+        answerMode: answer.mode,
+        qaId: hits[0]?.qa.id ?? null,
+      });
+      message.success("已提交，管理人员可在待办中查看");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        message.info("该问题已在待办列表中，无需重复反馈");
+      } else {
+        message.error(err instanceof Error ? err.message : "反馈提交失败");
+      }
+    } finally {
+      setFeedbackSending(null);
+    }
+  };
 
   const copyText = async (text: string, label: string, hit?: SearchHit) => {
     try {
@@ -236,11 +280,30 @@ export default function AskPage() {
                 message="该问题暂无可靠知识依据"
                 description="建议转交专业人员确认；也可反馈为知识库缺口，由管理人员补充标准 QA 后进入检索。"
                 action={
-                  <Button size="small" onClick={() => message.success("已提交知识缺口，可在 QA 管理的待办中处理")}>
+                  <Button size="small" loading={feedbackSending === "gap"} onClick={() => void submitFeedback("gap")}>
                     反馈缺口
                   </Button>
                 }
               />
+            )}
+            {answer.mode !== "rejected" && (
+              <div style={{ marginTop: 12, borderTop: "1px solid #f0f2f5", paddingTop: 10 }}>
+                <Space size={10} wrap>
+                  <span style={{ fontSize: 12, color: "#8b95a5" }}>这条回复有问题？</span>
+                  {FEEDBACK_ACTIONS.map((f) => (
+                    <Button
+                      key={f.type}
+                      size="small"
+                      type="text"
+                      style={{ padding: 0, fontSize: 12 }}
+                      loading={feedbackSending === f.type}
+                      onClick={() => void submitFeedback(f.type)}
+                    >
+                      {f.label}
+                    </Button>
+                  ))}
+                </Space>
+              </div>
             )}
           </Card>
         )}

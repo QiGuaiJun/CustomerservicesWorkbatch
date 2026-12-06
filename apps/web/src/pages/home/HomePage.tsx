@@ -9,7 +9,7 @@ import {
   ShoppingOutlined,
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
-import { CHANNEL_LABEL, RESOLUTION_LABEL, type ConsultationItem, type OverviewMetrics } from "@csw/shared";
+import { CHANNEL_LABEL, RESOLUTION_LABEL, type ConsultationItem, type HotQuestion, type OverviewMetrics } from "@csw/shared";
 import { api } from "@/features/api/client";
 
 const columns: ColumnsType<ConsultationItem> = [
@@ -52,15 +52,19 @@ export default function HomePage() {
   const navigate = useNavigate();
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
   const [consults, setConsults] = useState<ConsultationItem[]>([]);
+  const [hot, setHot] = useState<HotQuestion[]>([]);
+  const [pendingFeedback, setPendingFeedback] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([api.overview(), api.listConsultations()])
-      .then(([ov, list]) => {
+    Promise.all([api.overview(), api.listConsultations({ pageSize: 50 }), api.hotQuestions({ days: 30, limit: 6 })])
+      .then(([ov, list, hotRes]) => {
         if (!alive) return;
         setOverview(ov);
         setConsults(list.items);
+        setHot(hotRes.items);
+        setPendingFeedback(hotRes.pendingFeedback);
       })
       .catch((err: unknown) => {
         if (alive) message.error(err instanceof Error ? err.message : "加载失败");
@@ -149,6 +153,12 @@ export default function HomePage() {
               dataSource={[
                 { label: "待审核 QA", count: overview.pendingReviewQa, path: "/qa", hint: "需审核通过后方可进入检索" },
                 { label: "待处理咨询", count: overview.pending, path: "/consultations", hint: "建议当日闭环，避免堆积" },
+                {
+                  label: "待处理反馈",
+                  count: pendingFeedback,
+                  path: "/qa",
+                  hint: "客服反馈的答案问题与知识缺口",
+                },
               ]}
               renderItem={(item) => (
                 <List.Item
@@ -194,6 +204,61 @@ export default function HomePage() {
           </Card>
         </Col>
       </Row>
+
+      <Card
+        size="small"
+        title="热门问题（近 30 天）"
+        extra={<span style={{ fontSize: 12, color: "#8b95a5" }}>按问题原文精确聚合，未做语义聚类</span>}
+      >
+        {hot.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="近 30 天暂无咨询记录" />
+        ) : (
+          <List
+            size="small"
+            dataSource={hot}
+            renderItem={(item, idx) => (
+              <List.Item
+                actions={[
+                  <Button
+                    key="ask"
+                    type="link"
+                    size="small"
+                    onClick={() => navigate(`/ask?q=${encodeURIComponent(item.question)}`)}
+                  >
+                    去问答
+                  </Button>,
+                ]}
+              >
+                <List.Item.Meta
+                  avatar={
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        width: 20,
+                        height: 20,
+                        borderRadius: 4,
+                        fontSize: 11,
+                        background: idx < 3 ? "#E6F1FB" : "#F4F5F7",
+                        color: idx < 3 ? "#185FA5" : "#8b95a5",
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
+                  }
+                  title={<span style={{ fontSize: 13 }}>{item.question}</span>}
+                  description={
+                    <span style={{ fontSize: 12 }}>
+                      近 30 天 {item.count} 次 · 最近 {item.lastAskedAt.slice(0, 16)}
+                    </span>
+                  }
+                />
+              </List.Item>
+            )}
+          />
+        )}
+      </Card>
     </Space>
   );
 }

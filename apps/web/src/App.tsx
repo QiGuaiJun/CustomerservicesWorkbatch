@@ -5,6 +5,7 @@ import LoginPage from "./pages/login/LoginPage";
 import HomePage from "./pages/home/HomePage";
 import AskPage from "./pages/ask/AskPage";
 import QaPage from "./pages/qa/QaPage";
+import ConsultationsPage from "./pages/consultations/ConsultationsPage";
 import DataCenterPage from "./pages/data/DataCenterPage";
 import SettingsPage from "./pages/settings/SettingsPage";
 import PlaceholderPage from "./pages/placeholder/PlaceholderPage";
@@ -24,10 +25,7 @@ export default function App() {
         <Route path="/home" element={<HomePage />} />
         <Route path="/ask" element={<AskPage />} />
         <Route path="/qa" element={<QaPage />} />
-        <Route
-          path="/consultations"
-          element={<PlaceholderPage title="咨询记录" milestone="M1" desc="每次咨询独立成记录，支持筛选、状态流转与敏感信息脱敏。" />}
-        />
+        <Route path="/consultations" element={<ConsultationsPage />} />
         <Route
           path="/products"
           element={<PlaceholderPage title="商品推荐" milestone="M3" desc="商品搜索、推荐清单、话术与链接复制、发送状态与结果回填。" />}

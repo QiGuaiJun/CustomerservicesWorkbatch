@@ -1,8 +1,12 @@
 import type {
   Agent,
+  AiUsageSummary,
   AnswerResult,
   Channel,
   ConsultationItem,
+  FeedbackItem,
+  FeedbackType,
+  HotQuestion,
   OverviewMetrics,
   QaItem,
   QaStatus,
@@ -43,10 +47,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-function qs(params: Record<string, string | undefined>): string {
+/**
+ * 查询串拼装。允许数字是为了分页参数不必在每个调用处手工 String()；
+ * undefined / 空串会被丢弃，避免服务端把 "all" 之外的空值当有效筛选。
+ */
+function qs(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
-    if (v) search.set(k, v);
+    if (v === undefined || v === "") return;
+    search.set(k, String(v));
   });
   const str = search.toString();
   return str ? `?${str}` : "";
@@ -273,8 +282,19 @@ export const api = {
   reviewQa: (id: string, action: "approve" | "reject" | "disable", reason?: string) =>
     request<QaItem>(`/qa/${id}/review`, { method: "POST", body: JSON.stringify({ action, reason }) }),
 
-  listConsultations: (params: { keyword?: string; status?: string; channel?: string } = {}) =>
-    request<{ items: ConsultationItem[] }>(`/consultations${qs(params)}`),
+  listConsultations: (params: {
+    keyword?: string;
+    status?: string;
+    channel?: string;
+    agentId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}) =>
+    request<{ items: ConsultationItem[]; total: number; page: number; pageSize: number }>(
+      `/consultations${qs(params)}`,
+    ),
   createConsultation: (body: CreateConsultBody) =>
     request<ConsultationItem>("/consultations", { method: "POST", body: JSON.stringify(body) }),
   updateConsultation: (
@@ -286,6 +306,44 @@ export const api = {
       matchedQaIds?: string[];
     },
   ) => request<ConsultationItem>(`/consultations/${no}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteConsultation: (no: string) =>
+    request<ConsultationItem>(`/consultations/${no}`, { method: "DELETE" }),
+  restoreConsultation: (no: string) =>
+    request<ConsultationItem>(`/consultations/${no}/restore`, { method: "POST" }),
+
+  /**
+   * C08 导出走浏览器直接下载，不能用 fetch——fetch 拿不到文件流式下载体验，
+   * 还得自己造 Blob。这里只拼 URL，交给 <a download> 或 window.open。
+   */
+  consultationExportUrl: (params: {
+    keyword?: string;
+    status?: string;
+    channel?: string;
+    agentId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  } = {}) => `/api/consultations/export${qs(params)}`,
+
+  hotQuestions: (params: { days?: number; limit?: number } = {}) =>
+    request<{ days: number; items: HotQuestion[]; pendingFeedback: number }>(`/dashboard/hot-questions${qs(params)}`),
+
+  listFeedback: (params: { handled?: string } = {}) =>
+    request<{ items: FeedbackItem[]; pending: number; typeLabel: Record<FeedbackType, string> }>(
+      `/feedback${qs(params)}`,
+    ),
+  createFeedback: (body: {
+    type: FeedbackType;
+    queryText: string;
+    answerText?: string | null;
+    answerMode?: string | null;
+    qaId?: string | null;
+    consultationNo?: string | null;
+    note?: string | null;
+  }) => request<FeedbackItem>("/feedback", { method: "POST", body: JSON.stringify(body) }),
+  markFeedbackHandled: (id: number, handled: boolean) =>
+    request<FeedbackItem>(`/feedback/${id}`, { method: "PATCH", body: JSON.stringify({ handled }) }),
+
+  aiUsage: (limit = 20) => request<AiUsageSummary>(`/models/usage${qs({ limit })}`),
 
   search: (query: string) =>
     request<{ query: string; hits: SearchHit[]; answer: AnswerResult }>("/ai/search", {
