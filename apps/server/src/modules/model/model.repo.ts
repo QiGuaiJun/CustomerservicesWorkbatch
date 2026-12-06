@@ -208,6 +208,32 @@ export function resolveProvider(purpose: ModelPurpose): ResolvedProvider | null 
   };
 }
 
+/**
+ * 按「默认优先、其余按创建时间」列出该用途下全部启用的模型，供故障转移使用。
+ * 默认模型排第一，保证正常路径与 resolveProvider 行为一致。
+ */
+export function listEnabledRows(purpose: ModelPurpose): ModelRow[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM model_config WHERE purpose = ? AND enabled = 1 ORDER BY is_default DESC, created_at ASC",
+    )
+    .all(purpose) as unknown as ModelRow[];
+  return rows;
+}
+
+export function toResolved(row: ModelRow): ResolvedProvider {
+  return {
+    provider: createOpenAiCompatible({
+      baseUrl: row.base_url,
+      model: row.model,
+      apiKey: safeDecrypt(row.api_key_enc),
+      temperature: row.temperature,
+    }),
+    configId: row.id,
+    model: row.model,
+  };
+}
+
 export function buildProviderFromRow(row: ModelRow): LlmProvider {
   return createOpenAiCompatible({
     baseUrl: row.base_url,

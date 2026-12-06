@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { HttpError } from "../../infra/http";
 import { currentAgent, requireManager } from "../../infra/auth";
+import { breakerStatus, resetBreaker } from "./failover";
 import * as repo from "./model.repo";
 
 export const modelRoutes = Router();
@@ -33,6 +34,20 @@ modelRoutes.use((req, _res, next) => {
 
 modelRoutes.get("/", (_req, res) => {
   res.json({ items: repo.listModels() });
+});
+
+/**
+ * 熔断状态：模型服务挂掉后，运维需要知道「现在是模型坏了，还是知识库没内容」。
+ * 放在 /models 下因为它描述的就是模型配置的运行态。
+ */
+modelRoutes.get("/breakers", (_req, res) => {
+  res.json({ items: breakerStatus() });
+});
+
+/** 手动复位：确认模型已恢复后不必等 5 分钟冷却 */
+modelRoutes.post("/breakers/:id/reset", (req, res) => {
+  resetBreaker(req.params.id);
+  res.json({ ok: true });
 });
 
 modelRoutes.post("/", (req, res) => {
