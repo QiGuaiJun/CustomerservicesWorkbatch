@@ -1,5 +1,6 @@
 import { nowText, type QaItem } from "@csw/shared";
 import { db, withTransaction } from "../../db/client";
+import { withFailover, type AttemptOutcome } from "../model/failover";
 import { resolveProvider } from "../model/model.repo";
 import { allQaForSearch } from "../qa/qa.repo";
 
@@ -145,10 +146,14 @@ function cosine(a: Float32Array, b: Float32Array): number {
  * 向量召回：返回每个 QA 的最高分（标准问题或任一相似问法命中都算）。
  * 133 条 QA 约 200 个向量，一次性读入内存做暴力余弦耗时在 10ms 以内，
  * 不需要引入向量数据库。
+ *
+ * 走 withFailover 而不是直接 resolveProvider：向量模型挂掉时同样需要熔断，
+ * 否则每次检索都要白等一次超时（150 秒）。全部不可用时返回 null，
+ * 上层 searchKnowledge 会静默回退纯字符匹配。
  */
 export async function searchByVector(query: string): Promise<Map<string, VectorHit> | null> {
-  const resolved = resolveProvider("embed");
-  if (!resolved) return null;
+  // 评测消融开关：置位后只走字符匹配，用于量出向量召回的真实增益
+  if (process.env.CSW_DISABLE_VECTOR === "1") return null;
 
   const rows = db.prepare("SELECT qa_id, chunk_text, dim, vector, model FROM qa_vector").all() as unknown as Array<{
     qa_id: string;
@@ -159,10 +164,36 @@ export async function searchByVector(query: string): Promise<Map<string, VectorH
   }>;
   if (rows.length === 0) return null;
 
-  // 索引模型与当前配置不一致时不做向量召回，避免拿不同模型的向量比较
-  if (rows[0].model !== resolved.model) return null;
+  const indexModel = rows[0].model;
 
-  const [queryVector] = await resolved.provider.embed([query]);
+  const result = await withFailover(
+    "embed",
+    async (resolved): Promise<AttemptOutcome<{ vectors: number[][]; model: string }>> => {
+      // 索引模型与当前配置不一致时不做向量召回，避免拿不同模型的向量比较。
+      // 这是「跳过」而非「失败」，所以不进熔断。
+      if (resolved.model !== indexModel) {
+        return {
+          ok: false,
+          error: `索引由 ${indexModel} 建立，与当前模型 ${resolved.model} 不一致`,
+          transport: false,
+        };
+      }
+      try {
+        const vectors = await resolved.provider.embed([query]);
+        return { ok: true, value: { vectors, model: resolved.model } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "向量召回失败",
+          transport: true,
+        };
+      }
+    },
+  );
+
+  if (!result.value) return null;
+
+  const [queryVector] = result.value.vectors;
   if (!queryVector) return null;
   const qv = new Float32Array(queryVector);
 

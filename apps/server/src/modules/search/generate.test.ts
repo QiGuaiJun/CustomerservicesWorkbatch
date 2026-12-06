@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from "vitest";
+import type { QaItem, SearchHit } from "@csw/shared";
+
+/**
+ * 引用校验是防幻觉的最后一道硬闸门，必须单独覆盖：
+ * 模型可以编答案，但不能编出一条「原文里不存在的引用」。
+ * 函数本身不导出，这里通过 generateAnswer 的公开行为间接验证——
+ * 同时用假 provider 控制模型返回，不依赖真实模型服务。
+ */
+
+vi.mock("../model/model.repo", () => ({
+  listEnabledRows: () => [],
+  toResolved: () => {
+    throw new Error("不应被调用");
+  },
+}));
+
+/**
+ * search.service 会拉起 db/client → node:sqlite，单测不该依赖真实库，
+ * 因此只补 generate.ts 实际用到的两个导出：阈值常量与 isReliable 判定。
+ */
+vi.mock("./search.service", () => ({
+  REJECT_THRESHOLD: 0.62,
+  VECTOR_REJECT_THRESHOLD: 0.82,
+  isReliable: (hits: SearchHit[]) =>
+    hits.length > 0 && (hits[0].score >= 0.62 || (hits[0].vectorScore ?? 0) >= 0.82),
+}));
+
+const { generateAnswer } = await import("./generate");
+
+function makeQa(overrides: Partial<QaItem> = {}): QaItem {
+  return {
+    id: "QA-TEST-0001",
+    question: "支持七天无理由退货吗",
+    similar: ["可以退货吗", "怎么退货"],
+    answer: "未拆封商品支持 7 天无理由退货，需保持包装完整、赠品齐全。",
+    category: "售后",
+    status: "published",
+    caution: null,
+    isMedical: false,
+    usedCount: 0,
+    createdAt: "2026-11-12 10:00:00",
+    updatedAt: "2026-11-12 10:00:00",
+    syncState: "dirty",
+    ...overrides,
+  };
+}
+
+function makeHit(overrides: Partial<QaItem> = {}, score = 0.9): SearchHit {
+  return { qa: makeQa(overrides), score, matchedOn: "question", vectorScore: score };
+}
+
+describe("generateAnswer 闸门与降级", () => {
+  it("置信度不足时拒答，不调用模型", async () => {
+    const hits = [makeHit({}, 0.2)];
+    const result = await generateAnswer("今天天气怎么样", hits);
+
+    expect(result.mode).toBe("rejected");
+    expect(result.citations).toEqual([]);
+    expect(result.provider).toBeNull();
+    expect(result.text).toContain("未找到足够可靠的知识依据");
+  });
+
+  it("没有任何检索结果时拒答", async () => {
+    const result = await generateAnswer("随便问问", []);
+    expect(result.mode).toBe("rejected");
+    expect(result.threshold).toBeGreaterThan(0);
+  });
+
+  it("医疗意图问题跳过生成，只给原文摘录", async () => {
+    const hits = [makeHit({ isMedical: true })];
+    const result = await generateAnswer("孕妇可以吃吗", hits);
+
+    expect(result.mode).toBe("excerpt");
+    expect(result.medical).toBe(true);
+    expect(result.provider).toBeNull();
+    expect(result.degradedReason).toContain("以产品说明书与医师意见为准");
+    expect(result.text).toContain("未拆封商品支持 7 天无理由退货");
+  });
+
+  it("top1 是医疗 QA 时，即使问法不含医疗词也走摘录", async () => {
+    const hits = [makeHit({ isMedical: true })];
+    const result = await generateAnswer("这个能吃吗", hits);
+    expect(result.mode).toBe("excerpt");
+    expect(result.medical).toBe(true);
+  });
+
+  it("未配置生成模型时降级为摘录并说明原因", async () => {
+    // model.repo 的 listEnabledRows 被 mock 成空数组
+    const hits = [makeHit()];
+    const result = await generateAnswer("可以退货吗", hits);
+
+    expect(result.mode).toBe("excerpt");
+    expect(result.degradedReason).toContain("未配置生成模型");
+    expect(result.provider).toBeNull();
+  });
+
+  it("拒答结果携带当前阈值，便于前端解释", async () => {
+    const result = await generateAnswer("无关问题", [makeHit({}, 0.1)]);
+    expect(result.threshold).toBe(0.62);
+  });
+
+  it("混合分不足但向量分达标时仍视为可靠", async () => {
+    // 「买错东西了能退吗」的真实形态：字符分极低，向量分 0.8784
+    const hit: SearchHit = {
+      qa: makeQa(),
+      score: 0.5943,
+      matchedOn: "vector",
+      vectorScore: 0.8784,
+    };
+    // 未配置生成模型 → 走摘录分支，说明确实通过了可靠性判定（而非拒答）
+    const result = await generateAnswer("买错东西了能退吗", [hit]);
+    expect(result.mode).toBe("excerpt");
+    expect(result.degradedReason).toContain("未配置生成模型");
+  });
+
+  it("混合分与向量分都不达标时拒答", async () => {
+    const hit: SearchHit = { qa: makeQa(), score: 0.58, matchedOn: "question", vectorScore: 0.7 };
+    const result = await generateAnswer("模糊问题", [hit]);
+    expect(result.mode).toBe("rejected");
+  });
+});

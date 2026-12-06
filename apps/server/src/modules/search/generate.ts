@@ -1,7 +1,7 @@
 import type { AnswerResult, SearchHit } from "@csw/shared";
-import { resolveProvider } from "../model/model.repo";
 import { REJECT_THRESHOLD, isReliable } from "./search.service";
 import { hasMedicalIntent } from "./intent";
+import { withFailover, type AttemptOutcome, type AttemptLog } from "../model/failover";
 import type { ChatMessage } from "../../infra/llm/provider";
 
 const MAX_FRAGMENT_CHARS = 800;
@@ -93,11 +93,82 @@ function excerptOf(hit: SearchHit, note: string): AnswerResult {
   };
 }
 
+const RETRY_HINT =
+  "上一次输出不是合法或完整的 JSON（常见问题：缺少引号、带了说明文字）。请重新输出，只包含 JSON 对象本身，第一个字符是 {，最后一个字符是 }。";
+/** 单个模型内的格式重试次数。格式问题多为随机性，重试一次即可，不必反复消耗 */
+const MAX_ATTEMPTS = 2;
+
+/**
+ * 在一台模型上完成「调用 → 解析 → 引用校验」，失败时原模型内重试。
+ * 返回 AttemptOutcome 交给 failover 决定是换模型还是直接降级：
+ *   transport=true  传输层故障（超时、5xx、连接拒绝）→ 熔断并切备用
+ *   transport=false 内容不可用（解析失败、引用全部无效）→ 切备用但不熔断
+ */
+function attemptOnModel(messages: ChatMessage[], hits: SearchHit[]) {
+  return async (resolved: {
+    provider: { chat: (m: ChatMessage[], o?: { temperature?: number }) => Promise<{ content: string }> };
+    model: string;
+  }): Promise<AttemptOutcome<{ text: string; citations: SearchHit[]; provider: string }>> => {
+    let lastError = "";
+    let lastRaw = "";
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      const attemptMessages: ChatMessage[] =
+        attempt === 1
+          ? messages
+          : [...messages, { role: "assistant", content: lastRaw }, { role: "user", content: RETRY_HINT }];
+
+      try {
+        // 重试时降温到 0，减少格式随机性
+        const result = await resolved.provider.chat(attemptMessages, {
+          temperature: attempt === 1 ? 0.2 : 0,
+        });
+        lastRaw = result.content;
+        const payload = parsePayload(result.content);
+        if (!payload || typeof payload.answer !== "string" || !payload.answer.trim()) {
+          lastError = "模型返回内容无法解析";
+          console.warn(`[generate] 第 ${attempt} 次解析失败，原始输出:`, result.content.slice(0, 160));
+          continue;
+        }
+
+        const citations = validateCitations(payload.citations, hits);
+        if (citations.length === 0) {
+          lastError = "模型未能给出可溯源的引用";
+          console.warn(`[generate] 第 ${attempt} 次引用校验未通过，原始输出:`, result.content.slice(0, 160));
+          continue;
+        }
+
+        return {
+          ok: true,
+          value: { text: payload.answer.trim(), citations, provider: resolved.model },
+        };
+      } catch (err) {
+        // 传输层异常直接跳出重试循环，交给 failover 换模型
+        const message = err instanceof Error ? err.message : "模型调用失败";
+        return { ok: false, error: message, transport: true };
+      }
+    }
+
+    return { ok: false, error: `${lastError}（已重试 ${MAX_ATTEMPTS} 次）`, transport: false };
+  };
+}
+
+function describeAttempts(attempts: AttemptLog[]): string {
+  const failed = attempts.filter((a) => a.result === "failed");
+  const invalid = attempts.filter((a) => a.result === "invalid");
+  const skipped = attempts.filter((a) => a.result === "skipped");
+  const parts: string[] = [];
+  if (failed.length > 0) parts.push(`${failed.length} 个模型调用失败`);
+  if (invalid.length > 0) parts.push(`${invalid.length} 个模型返回内容不可用`);
+  if (skipped.length > 0) parts.push(`${skipped.length} 个模型熔断冷却中`);
+  return parts.join("、") || "无可用模型";
+}
+
 /**
  * 三段闸门 + 降级链：
  * 1. 置信度不足 → 拒答，不调模型
  * 2. 医疗意图 → 跳过生成，只给原文
- * 3. 生成后引用校验；模型不可用、解析失败、引用全部无效 → 回退原文摘录
+ * 3. 生成后引用校验；模型不可用 → 按熔断状态切备用模型 → 全部失败回退原文摘录
  * 任何一环失败都不会让客服拿不到内容。
  */
 export async function generateAnswer(query: string, hits: SearchHit[]): Promise<AnswerResult> {
@@ -120,63 +191,28 @@ export async function generateAnswer(query: string, hits: SearchHit[]): Promise<
     return excerptOf(top, "涉及用药、用量及长期服用的问题，请以产品说明书与医师意见为准。");
   }
 
-  const resolved = resolveProvider("generate");
-  if (!resolved) {
-    return excerptOf(top, "未配置生成模型，当前展示知识库原文。");
-  }
-
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: buildUserPrompt(query, hits) },
   ];
 
-  const RETRY_HINT =
-    "上一次输出不是合法或完整的 JSON（常见问题：缺少引号、带了说明文字）。请重新输出，只包含 JSON 对象本身，第一个字符是 {，最后一个字符是 }。";
-  const MAX_ATTEMPTS = 2;
+  const result = await withFailover("generate", attemptOnModel(messages, hits));
 
-  let lastRaw = "";
-  let lastReason = "";
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    const attemptMessages: ChatMessage[] =
-      attempt === 1
-        ? messages
-        : [...messages, { role: "assistant", content: lastRaw }, { role: "user", content: RETRY_HINT }];
-
-    try {
-      // 重试时降温到 0，减少格式随机性
-      const result = await resolved.provider.chat(attemptMessages, { temperature: attempt === 1 ? 0.2 : 0 });
-      lastRaw = result.content;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : "模型调用失败";
-      console.warn("[generate] 模型调用失败，降级为摘录:", reason);
-      return excerptOf(top, `模型服务暂不可用，已回退为知识库原文。（${reason.slice(0, 60)}）`);
-    }
-
-    const payload = parsePayload(lastRaw);
-    if (!payload || typeof payload.answer !== "string" || !payload.answer.trim()) {
-      lastReason = "模型返回内容无法解析";
-      console.warn(`[generate] 第 ${attempt} 次解析失败，原始输出:`, lastRaw.slice(0, 160));
-      continue;
-    }
-
-    const citations = validateCitations(payload.citations, hits);
-    if (citations.length === 0) {
-      lastReason = "模型未能给出可溯源的引用";
-      console.warn(`[generate] 第 ${attempt} 次引用校验未通过，原始输出:`, lastRaw.slice(0, 160));
-      continue;
-    }
-
+  if (result.value) {
     return {
       mode: "generated",
       medical: false,
       threshold: REJECT_THRESHOLD,
-      citations,
-      text: payload.answer.trim(),
-      provider: resolved.model,
+      citations: result.value.citations,
+      text: result.value.text,
+      provider: result.value.provider,
       degradedReason: null,
     };
   }
 
-  return excerptOf(top, `${lastReason}（已重试），已回退为知识库原文。`);
+  if (result.attempts.length === 0) {
+    return excerptOf(top, "未配置生成模型，当前展示知识库原文。");
+  }
+
+  return excerptOf(top, `模型服务不可用（${describeAttempts(result.attempts)}），已回退为知识库原文。`);
 }
