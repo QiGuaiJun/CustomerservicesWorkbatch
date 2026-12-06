@@ -21,6 +21,9 @@ venv/
 *.egg-info/
 .pytest_cache/
 
+# 本地 npm 缓存（41MB+，可随时重建，禁止入库）
+.npm-cache/
+
 # ---------- 运行产物（目录结构保留，内容不入库）----------
 logs/*
 !logs/.gitkeep

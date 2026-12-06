@@ -232,8 +232,17 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 
 ```
 CLAUDE.md  README.md  .gitignore  .env.example  package.json  pyproject.toml
-requirements.txt  Makefile  .editorconfig  以及 §1 列出的顶级目录
+requirements.txt  Makefile  .editorconfig  .npmrc  package-lock.json
+tsconfig.json  tsconfig.base.json  vitest.config.ts
+以及 §1 列出的顶级目录
 ```
+
+**登记说明（按登记时间）**
+
+| 日期 | 文件 | 用途 |
+|---|---|---|
+| 2026-12-06 | `.npmrc` / `package-lock.json` | npm workspaces 的依赖源与锁定文件，必须位于根 |
+| 2026-12-06 | `vitest.config.ts` | 单元测试配置，需在根才能被 `npm test` 统一发现 |
 
 新增根目录文件必须先在本节登记，登记后才允许创建。
 
