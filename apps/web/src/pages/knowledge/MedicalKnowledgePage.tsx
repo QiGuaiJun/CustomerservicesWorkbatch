@@ -8,11 +8,13 @@ import {
   Empty,
   Form,
   Input,
+  List,
   Modal,
   Row,
   Segmented,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -23,6 +25,7 @@ import {
   ArrowLeftOutlined,
   BookOutlined,
   CheckCircleOutlined,
+  CloudDownloadOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
   FilePdfOutlined,
@@ -49,7 +52,7 @@ import {
   type MedicalDocItem,
   type MedicalDocType,
 } from "@csw/shared";
-import { api, ApiError } from "@/features/api/client";
+import { api, ApiError, type PublicBookCandidate, type PublicBookSource } from "@/features/api/client";
 import { useAuth } from "@/features/auth/AuthContext";
 
 const STATUS_COLOR: Record<DocReviewStatus, string> = {
@@ -139,9 +142,60 @@ interface ReaderPage {
   sourcePageNo: number | null;
 }
 
-/** 将章节切片或原始正文整理成电子书书页（按章节合并，避免零碎切片感） */
+/** 常用繁体→简体高频对照表（供阅读器「繁→简」一键切换） */
+const T2S_PAIRS =
+  "這这個个們们為为與与說说話话來来時时過过還还進进開开關关門门問问聞闻見见覺觉觀观書书畫画語语詩诗詞词經经紀纪紅红綠绿藍蓝黃黄樓楼夢梦國国愛爱樂乐學学醫医藥药養养飲饮食食氣气陰阴陽阳虛虚實实熱热濕湿風风傷伤論论證证脈脉臟脏療疗診诊斷断補补劑剂針针灸灸靈灵樞枢難难匱匮溫温條条備备錄录遺遗總总彙汇編编評评釋释選选詳详鏡镜緣缘齋斋誌志異异東东孫孙藝艺禪禅莊庄禮礼戰战義义記记遊游滸浒傳传萬万億亿無无從从當当應应該该讓让給给對对於于將将後后裡里裏里點点頭头臉脸體体聲声聽听寫写讀读認认識识記记處处邊边遠远近近動动靜静變变機机會会發发現现實实際际經经歷历難难題题問问結结構构統统計计數数據据質质檢检審审閱阅專专業业資资訊讯報报導导網网頁页電电腦脑軟软體体硬硬體体設设計计開开發发測测試试運运營营管管理理服服務务客客戶户諮咨詢询產产品品推推薦荐買买賣卖價价格格優优惠惠訂订单单物物流流售售後后退退貨货換换貨货評评价价滿满意意感感謝谢請请幫帮助助支支持持聯联系系電电话话號号码码地地址址銀银行行帳帐戶户密密碼码登登錄录註注册册帳账号号權权限限設设置置系系統统版版本本更更新新下下載载上上傳传保保存存刪删除除編编辑辑查查詢询搜搜索索篩筛选选排排序序導导出出導导入入備备份份恢恢復复";
+
+const T2S_MAP: Record<string, string> = {};
+for (let i = 0; i + 1 < T2S_PAIRS.length; i += 2) {
+  if (T2S_PAIRS[i] !== T2S_PAIRS[i + 1]) T2S_MAP[T2S_PAIRS[i]] = T2S_PAIRS[i + 1];
+}
+
+function convertToSimplified(text: string): string {
+  let out = "";
+  for (const ch of text) out += T2S_MAP[ch] ?? ch;
+  return out;
+}
+
+const MAX_CHARS_PER_PAGE = 900;
+
+/** 将章节切片或原始正文整理成电子书书页（同章节合并并按单页字数自动分页，避免超长单页） */
 function buildBookPages(doc: MedicalDocItem | null, chunks: DocChunkItem[]): ReaderPage[] {
   if (!doc) return [];
+
+  const paginateSections = (
+    sections: Array<{ title: string; paragraphs: string[]; sourcePageNo: number | null }>,
+  ): ReaderPage[] => {
+    const pages: ReaderPage[] = [];
+    for (const sec of sections) {
+      let curParas: string[] = [];
+      let curChars = 0;
+      for (const p of sec.paragraphs) {
+        if (curParas.length > 0 && curChars + p.length > MAX_CHARS_PER_PAGE) {
+          pages.push({
+            pageIndex: pages.length,
+            title: sec.title,
+            paragraphs: curParas,
+            sourcePageNo: sec.sourcePageNo,
+          });
+          curParas = [];
+          curChars = 0;
+        }
+        curParas.push(p);
+        curChars += p.length;
+      }
+      if (curParas.length > 0) {
+        pages.push({
+          pageIndex: pages.length,
+          title: sec.title,
+          paragraphs: curParas,
+          sourcePageNo: sec.sourcePageNo,
+        });
+      }
+    }
+    return pages;
+  };
+
   if (chunks.length > 0) {
     const grouped: Array<{ title: string; paragraphs: string[]; sourcePageNo: number | null }> = [];
     for (const ch of chunks) {
@@ -156,14 +210,13 @@ function buildBookPages(doc: MedicalDocItem | null, chunks: DocChunkItem[]): Rea
         grouped.push({ title: ch.sectionPath, paragraphs: paras, sourcePageNo: ch.pageNo });
       }
     }
-    return grouped.map((g, i) => ({ pageIndex: i, ...g }));
+    return paginateSections(grouped);
   }
 
   const raw = doc.rawText.trim();
   if (!raw) return [];
   const rawPages = raw.split("\f").filter((s) => s.trim());
-  return rawPages.map((p, i) => ({
-    pageIndex: i,
+  const sections = rawPages.map((p, i) => ({
     title: rawPages.length > 1 ? `第 ${i + 1} 节` : doc.docName,
     paragraphs: p
       .split(/\n+/)
@@ -171,6 +224,7 @@ function buildBookPages(doc: MedicalDocItem | null, chunks: DocChunkItem[]): Rea
       .filter(Boolean),
     sourcePageNo: i + 1,
   }));
+  return paginateSections(sections);
 }
 
 function evidenceBadgeColor(level: EvidenceLevel): string {
@@ -237,6 +291,7 @@ export default function MedicalKnowledgePage() {
   const [fontSize, setFontSize] = useState(18);
   const [tocOpen, setTocOpen] = useState(false);
   const [pdfMode, setPdfMode] = useState(false);
+  const [simplifyMode, setSimplifyMode] = useState(false);
 
   // 手势滑动与触控板横向翻页状态
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -252,6 +307,17 @@ export default function MedicalKnowledgePage() {
   // 驳回弹窗
   const [rejectTarget, setRejectTarget] = useState<MedicalDocItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+
+  // 公版书库在线找书入架弹窗（701部简体中医典籍 + Europe PMC 开放文献 + Gutenberg EPUB）
+  const [pubOpen, setPubOpen] = useState(false);
+  const [pubSource, setPubSource] = useState<PublicBookSource>("tcm");
+  const [pubQuery, setPubQuery] = useState("");
+  const [pubLang, setPubLang] = useState("zh");
+  const [pubSearching, setPubSearching] = useState(false);
+  const [pubItems, setPubItems] = useState<PublicBookCandidate[]>([]);
+  const [pubShelfType, setPubShelfType] = useState<MedicalDocType>("医学书籍");
+  const [pubAutoPublish, setPubAutoPublish] = useState(true);
+  const [pubImportingId, setPubImportingId] = useState<string | null>(null);
 
   const bookPages = useMemo(() => buildBookPages(readerDoc, readerChunks), [readerDoc, readerChunks]);
   const pageStep = spreadMode === "spread" ? 2 : 1;
@@ -442,8 +508,8 @@ export default function MedicalKnowledgePage() {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      message.error("单个文档不能超过 10 MB");
+    if (file.size > 20 * 1024 * 1024) {
+      message.error("单个文档不能超过 20 MB");
       return;
     }
     const reader = new FileReader();
@@ -490,6 +556,61 @@ export default function MedicalKnowledgePage() {
       message.error(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const runPublicBookSearch = async (rawQ?: string, rawLang?: string, rawSource?: PublicBookSource) => {
+    const q = (rawQ ?? pubQuery).trim();
+    const lang = rawLang ?? pubLang;
+    const source = rawSource ?? pubSource;
+    if (!q && source !== "tcm") {
+      message.warning("请输入书名或关键词");
+      return;
+    }
+    if (rawQ !== undefined) setPubQuery(rawQ);
+    if (rawSource !== undefined) setPubSource(rawSource);
+    setPubSearching(true);
+    try {
+      const res = await api.searchPublicBooks({ q, lang, source });
+      setPubItems(res.items);
+      if (res.items.length === 0) {
+        message.info("未搜到相关书目，可尝试更换关键词或切换书源");
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "检索公版书库失败");
+    } finally {
+      setPubSearching(false);
+    }
+  };
+
+  const handleImportPublicBook = async (book: PublicBookCandidate) => {
+    const downloadUrl = book.epubUrl || book.textUrl || undefined;
+    const rawText = !downloadUrl ? book.abstractText : undefined;
+    if (!downloadUrl && !rawText) {
+      message.warning("该条目暂无可导入的正文或电子书文件");
+      return;
+    }
+    setPubImportingId(book.id);
+    try {
+      const res = await api.importPublicBook({
+        title: book.title,
+        downloadUrl,
+        rawText,
+        docType: book.source === "Europe PMC 开放医学文献" ? "专业文献" : pubShelfType,
+        evidenceLevel:
+          book.source === "Europe PMC 开放医学文献" ? "高（官方说明书/临床指南）" : "中（专业文献/教材）",
+        version: book.epubUrl ? "公版 EPUB" : book.source === "Europe PMC 开放医学文献" ? "开放文献" : "公版简体全文",
+        autoPublish: isManager && pubAutoPublish,
+      });
+      message.success(
+        `《${res.item.docName}》已存入书架（共解析 ${res.chunkCount} 个章节片段），可直接点击书脊阅读！`,
+      );
+      setPubOpen(false);
+      await loadDocs();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "下载导入失败");
+    } finally {
+      setPubImportingId(null);
     }
   };
 
@@ -649,8 +770,8 @@ export default function MedicalKnowledgePage() {
             fontFamily: SERIF_FONT,
           }}
         >
-          <span>{readerDoc?.docName}</span>
-          <span>{page.title}</span>
+          <span>{simplifyMode && readerDoc ? convertToSimplified(readerDoc.docName) : readerDoc?.docName}</span>
+          <span>{simplifyMode ? convertToSimplified(page.title) : page.title}</span>
         </div>
 
         {/* 章节标题与正文 */}
@@ -665,7 +786,7 @@ export default function MedicalKnowledgePage() {
               lineHeight: 1.45,
             }}
           >
-            {page.title}
+            {simplifyMode ? convertToSimplified(page.title) : page.title}
           </h3>
           {page.paragraphs.map((para, idx) => (
             <p
@@ -681,7 +802,7 @@ export default function MedicalKnowledgePage() {
                 textAlign: "justify",
               }}
             >
-              {para}
+              {simplifyMode ? convertToSimplified(para) : para}
             </p>
           ))}
         </div>
@@ -786,6 +907,17 @@ export default function MedicalKnowledgePage() {
               </div>
               <div style={{ fontSize: 11, color: "#8c7a64" }}>已学完</div>
             </div>
+            {isManager && (
+              <Button
+                icon={<CloudDownloadOutlined />}
+                onClick={() => {
+                  setPubOpen(true);
+                  if (pubItems.length === 0) void runPublicBookSearch("", "zh", "tcm");
+                }}
+              >
+                公版书库找书
+              </Button>
+            )}
             <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
               新书入馆
             </Button>
@@ -1255,6 +1387,14 @@ export default function MedicalKnowledgePage() {
                       { value: "single", label: "单页" },
                     ]}
                   />
+                  <Button
+                    size="small"
+                    type={simplifyMode ? "primary" : "default"}
+                    onClick={() => setSimplifyMode((v) => !v)}
+                    title="将繁体古籍/EPUB 实时转为简体中文阅读"
+                  >
+                    {simplifyMode ? "简（已开）" : "繁→简"}
+                  </Button>
                   <Space.Compact size="small">
                     <Button onClick={() => setFontSize((s) => Math.max(14, s - 1))}>A-</Button>
                     <Button disabled style={{ width: 42, padding: 0 }}>
@@ -1505,12 +1645,12 @@ export default function MedicalKnowledgePage() {
             </Col>
           </Row>
           <Form.Item
-            label="上传电子书或文档（支持 PDF / DOCX / MD / TXT，上限 10MB）"
-            extra="PDF 电子书上传后支持在阅读器中直接切换「原版 PDF」整本翻阅"
+            label="上传电子书或文档（支持 EPUB / PDF / DOCX / MD / TXT，上限 20MB）"
+            extra="EPUB 电子书将自动按目录章节拆分页码；PDF 电子书支持在阅读器中切换「原版 PDF」翻阅"
           >
             <Space>
               <label style={{ cursor: "pointer" }}>
-                <input type="file" accept=".pdf,.docx,.md,.txt" style={{ display: "none" }} onChange={handleFileChange} />
+                <input type="file" accept=".epub,.pdf,.docx,.md,.txt" style={{ display: "none" }} onChange={handleFileChange} />
                 <span className="ant-btn ant-btn-default ant-btn-sm">
                   <UploadOutlined /> 选择电子书文件
                 </span>
@@ -1541,6 +1681,150 @@ export default function MedicalKnowledgePage() {
           onChange={(e) => setRejectReason(e.target.value)}
           placeholder="请填写驳回原因（必填）"
         />
+      </Modal>
+
+      {/* 公版书库在线搜书与一键入架（701部简体中医典籍 + Europe PMC 开放文献 + Gutenberg EPUB） */}
+      <Modal
+        title="合法公版书库与开放文献找书（免费 · 无版权风险 · 一键存书架）"
+        open={pubOpen}
+        onCancel={() => setPubOpen(false)}
+        footer={null}
+        width={820}
+      >
+        <Space direction="vertical" size={14} style={{ width: "100%" }}>
+          <Segmented
+            block
+            value={pubSource}
+            onChange={(v) => {
+              const next = v as PublicBookSource;
+              setPubSource(next);
+              setPubItems([]);
+              if (next === "tcm") void runPublicBookSearch(pubQuery, "zh", "tcm");
+            }}
+            options={[
+              { value: "tcm", label: "简体中医典籍（701部）" },
+              { value: "europepmc", label: "开放医学文献（Europe PMC）" },
+              { value: "gutenberg", label: "全球公版 EPUB（Gutenberg）" },
+            ]}
+          />
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Input.Search
+              value={pubQuery}
+              onChange={(e) => setPubQuery(e.target.value)}
+              onSearch={(v) => void runPublicBookSearch(v)}
+              placeholder={
+                pubSource === "tcm"
+                  ? "在 701 部简体中医古籍中搜索，如：本草、食疗、养生、脾胃、妇科、儿科、针灸..."
+                  : pubSource === "europepmc"
+                    ? "搜索现代开放医学/营养研究（建议英文关键词），如：Dendrobium、Ganoderma、Diabetes nutrition..."
+                    : "搜索 Project Gutenberg 全球公版 EPUB，如：红楼梦、三国演义、Medicine..."
+              }
+              style={{ flex: 1, minWidth: 260 }}
+              loading={pubSearching}
+              enterButton="搜索"
+            />
+            {pubSource === "gutenberg" && (
+              <Select
+                value={pubLang}
+                style={{ width: 110 }}
+                onChange={(v) => setPubLang(v)}
+                options={[
+                  { value: "zh", label: "中文" },
+                  { value: "all", label: "全部语言" },
+                  { value: "en", label: "英文" },
+                ]}
+              />
+            )}
+          </div>
+
+          <Space size={[6, 6]} wrap align="center">
+            <span style={{ fontSize: 12, color: "#8c7a64" }}>快捷试搜：</span>
+            {(pubSource === "tcm"
+              ? ["本草", "食疗", "养生", "脾胃", "伤寒", "妇科", "儿科", "针灸", "方剂"]
+              : pubSource === "europepmc"
+                ? ["Dendrobium officinale", "Ganoderma lucidum", "TCM nutrition", "Diabetes diet"]
+                : ["红楼梦", "三国演义", "西游记", "Medicine", "Nutrition"]
+            ).map((kw) => (
+              <Tag
+                key={kw}
+                style={{ cursor: "pointer" }}
+                onClick={() => {
+                  const nextLang = /^[A-Za-z\s]+$/.test(kw) ? "en" : "zh";
+                  setPubLang(nextLang);
+                  void runPublicBookSearch(kw, nextLang, pubSource);
+                }}
+              >
+                {kw}
+              </Tag>
+            ))}
+          </Space>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+              background: "#faf8f3",
+              padding: "8px 12px",
+              borderRadius: 6,
+              border: "1px solid #ede6da",
+            }}
+          >
+            <Space size={8}>
+              <span style={{ fontSize: 12, color: "#6e6254" }}>存入书架：</span>
+              <Select
+                size="small"
+                value={pubShelfType}
+                style={{ width: 150 }}
+                onChange={setPubShelfType}
+                options={MEDICAL_DOC_TYPES.map((t) => ({ value: t, label: `${SHELF_META[t].code} · ${t}` }))}
+              />
+            </Space>
+            <Space size={8}>
+              <Switch size="small" checked={pubAutoPublish} onChange={setPubAutoPublish} />
+              <span style={{ fontSize: 12, color: "#6e6254" }}>导入解析后自动审核上架</span>
+            </Space>
+          </div>
+
+          <List
+            loading={pubSearching}
+            dataSource={pubItems}
+            style={{ maxHeight: 380, overflowY: "auto" }}
+            locale={{ emptyText: "输入关键词点击「搜索」查找免费合法公版图书或开放医学文献" }}
+            renderItem={(book) => (
+              <List.Item
+                actions={[
+                  <Button
+                    key="import"
+                    type="primary"
+                    size="small"
+                    icon={<CloudDownloadOutlined />}
+                    disabled={!book.epubUrl && !book.textUrl && !book.abstractText}
+                    loading={pubImportingId === book.id}
+                    onClick={() => void handleImportPublicBook(book)}
+                  >
+                    {book.epubUrl ? "下载 EPUB 存书架" : book.abstractText ? "收藏文献入书架" : "下载全文存书架"}
+                  </Button>,
+                ]}
+              >
+                <List.Item.Meta
+                  title={
+                    <Space size={6} wrap>
+                      <span>{book.title}</span>
+                      {book.epubUrl && <Tag color="green">EPUB</Tag>}
+                      {book.source === "公版简体中医典籍（701部）" && <Tag color="blue">简体全文</Tag>}
+                      {book.source === "Europe PMC 开放医学文献" && <Tag color="purple">开放文献</Tag>}
+                    </Space>
+                  }
+                  description={`${book.authors.join(" / ") || "佚名"} · 来源：${book.source}`}
+                />
+              </List.Item>
+            )}
+          />
+        </Space>
       </Modal>
     </Space>
   );

@@ -238,6 +238,20 @@ export interface BackupInfo {
   createdAt: string;
 }
 
+export type PublicBookSource = "tcm" | "europepmc" | "gutenberg";
+
+export interface PublicBookCandidate {
+  id: string;
+  title: string;
+  authors: string[];
+  languages: string[];
+  downloadCount: number;
+  epubUrl: string | null;
+  textUrl: string | null;
+  abstractText?: string;
+  source: "公版简体中医典籍（701部）" | "Europe PMC 开放医学文献" | "Project Gutenberg";
+}
+
 export const api = {
   me: () => request<{ agent: Agent; roleLabel: string }>("/auth/me"),
   login: (username: string, password: string) =>
@@ -564,6 +578,23 @@ export const api = {
       `/knowledge/medical/${encodeURIComponent(no)}/review`,
       { method: "POST", body: JSON.stringify({ action, reason }) },
     ),
+  searchPublicBooks: (params: { q: string; lang?: string; source?: PublicBookSource }) =>
+    request<{ query: string; source: PublicBookSource; items: PublicBookCandidate[] }>(
+      `/knowledge/medical/public-search${qs(params)}`,
+    ),
+  importPublicBook: (body: {
+    title: string;
+    downloadUrl?: string;
+    rawText?: string;
+    docType: MedicalDocType;
+    evidenceLevel: EvidenceLevel;
+    version?: string;
+    autoPublish?: boolean;
+  }) =>
+    request<{ item: MedicalDocItem; chunkCount: number }>("/knowledge/medical/import-public", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   searchDocs: (params: { q: string; kind?: "product" | "medical" | "all"; docType?: string; limit?: number }) =>
     request<{ query: string; items: DocSearchHit[] }>(`/knowledge/search${qs(params)}`),
 

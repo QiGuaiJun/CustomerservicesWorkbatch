@@ -21,6 +21,7 @@ import {
   updateMedicalDoc,
   updateProductDoc,
 } from "./knowledge.repo";
+import { importPublicDomainBook, searchPublicDomainBooks } from "./public-books.service";
 
 export const knowledgeRoutes = Router();
 
@@ -130,6 +131,40 @@ knowledgeRoutes.get("/medical", (req, res) => {
   res.json({ items });
 });
 
+const importPublicBookSchema = z.object({
+  title: z.string().trim().min(1, "书名不能为空"),
+  downloadUrl: z.string().trim().url("无效的下载链接").optional(),
+  rawText: z.string().trim().optional(),
+  docType: z.enum(MEDICAL_DOC_TYPES).default("医学书籍"),
+  evidenceLevel: z.enum(EVIDENCE_LEVELS).default("中（专业文献/教材）"),
+  version: z.string().trim().optional(),
+  autoPublish: z.boolean().optional(),
+});
+
+knowledgeRoutes.get("/medical/public-search", async (req, res, next) => {
+  try {
+    const q = typeof req.query.q === "string" ? req.query.q : "";
+    const lang = typeof req.query.lang === "string" ? req.query.lang : undefined;
+    const rawSource = typeof req.query.source === "string" ? req.query.source : "tcm";
+    const source = rawSource === "europepmc" || rawSource === "gutenberg" ? rawSource : "tcm";
+    const items = await searchPublicDomainBooks(q, lang, source);
+    res.json({ query: q, source, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+knowledgeRoutes.post("/medical/import-public", async (req, res, next) => {
+  try {
+    const manager = requireManager(req);
+    const body = importPublicBookSchema.parse(req.body);
+    const result = await importPublicDomainBook({ ...body, operatorId: manager.id });
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 knowledgeRoutes.get("/medical/:no", (req, res) => {
   const found = getMedicalDoc(req.params.no);
   if (!found) throw new HttpError(404, "医药资料不存在", "not_found");
@@ -149,6 +184,7 @@ knowledgeRoutes.get("/medical/:no/file", (req, res) => {
   }
   const ext = extname(absPath).toLowerCase();
   if (ext === ".pdf") res.setHeader("Content-Type", "application/pdf");
+  else if (ext === ".epub") res.setHeader("Content-Type", "application/epub+zip");
   else if (ext === ".txt" || ext === ".md") res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Content-Disposition", "inline");
   res.sendFile(absPath);
