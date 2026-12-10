@@ -13,6 +13,7 @@ const createSchema = z.object({
   similar: z.array(z.string().trim().min(1)).default([]),
   caution: z.string().nullish(),
   isMedical: z.boolean().optional(),
+  relatedProductId: z.string().trim().max(100).nullish(),
 });
 
 const updateSchema = createSchema.partial();

@@ -2,13 +2,21 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   CHANNEL_LABEL,
+  PRODUCT_STATUS_LABEL,
   QA_STATUS_LABEL,
+  RECOMMEND_RESULT_LABEL,
   RESOLUTION_LABEL,
+  SEND_CHANNEL_LABEL,
+  SENT_STATUS_LABEL,
   nowText,
   ymd,
   type Channel,
+  type ProductStatus,
   type QaStatus,
+  type RecommendResult,
   type ResolutionStatus,
+  type SendChannel,
+  type SentStatus,
 } from "@csw/shared";
 import { db, projectRoot } from "../../db/client";
 import { toCsv } from "../../infra/csv";
@@ -54,6 +62,7 @@ interface QaExportRow {
   status: QaStatus;
   caution: string | null;
   is_medical: number;
+  related_product_id: string | null;
   used_count: number;
   created_at: string;
   updated_at: string;
@@ -67,6 +76,7 @@ function buildQaCsv(): { content: string; rows: number; columns: number } {
     "相似问法",
     "标准答案",
     "知识分类",
+    "关联有赞商品ID",
     "审核状态",
     "注意事项",
     "医药类",
@@ -80,6 +90,7 @@ function buildQaCsv(): { content: string; rows: number; columns: number } {
     parseList(r.similar).join(" | "),
     r.answer,
     r.category,
+    r.related_product_id ?? "",
     QA_STATUS_LABEL[r.status] ?? r.status,
     r.caution ?? "",
     r.is_medical === 1 ? "是" : "否",
@@ -174,6 +185,97 @@ function buildMatchCsv(): { content: string; rows: number; columns: number } {
   return { content: toCsv(headers, body), rows: rows.length, columns: headers.length };
 }
 
+interface ProductExportRow {
+  youzan_product_id: string;
+  product_name: string;
+  product_category: string;
+  spec: string;
+  price: number;
+  product_status: ProductStatus;
+  product_url: string;
+  updated_at: string;
+}
+
+function buildProductCsv(): { content: string; rows: number; columns: number } {
+  const rows = db
+    .prepare("SELECT * FROM product ORDER BY youzan_product_id")
+    .all() as unknown as ProductExportRow[];
+  const headers = ["有赞商品ID", "商品名称", "商品分类", "规格", "价格", "上下架状态", "商品链接", "更新时间"];
+  const body = rows.map((r) => [
+    r.youzan_product_id,
+    r.product_name,
+    r.product_category,
+    r.spec,
+    String(r.price),
+    PRODUCT_STATUS_LABEL[r.product_status] ?? r.product_status,
+    r.product_url,
+    r.updated_at,
+  ]);
+  return { content: toCsv(headers, body), rows: rows.length, columns: headers.length };
+}
+
+interface RecommendationExportRow {
+  no: string;
+  consultation_no: string | null;
+  youzan_product_id: string;
+  product_name_snapshot: string;
+  product_spec_snapshot: string;
+  price_snapshot: number;
+  product_url: string;
+  agent_id: string;
+  agent_name: string | null;
+  recommend_time: string;
+  sent_status: SentStatus;
+  send_channel: SendChannel | null;
+  recommend_script: string;
+  recommend_result: RecommendResult;
+  copied_script_count: number;
+  copied_link_count: number;
+}
+
+function buildRecommendationCsv(): { content: string; rows: number; columns: number } {
+  const rows = db
+    .prepare(
+      "SELECT r.*, a.name AS agent_name FROM recommendation r LEFT JOIN agent a ON a.id = r.agent_id ORDER BY r.no",
+    )
+    .all() as unknown as RecommendationExportRow[];
+  const headers = [
+    "推荐编号",
+    "关联咨询编号",
+    "有赞商品ID",
+    "商品名称快照",
+    "规格快照",
+    "价格快照",
+    "商品链接",
+    "推荐客服",
+    "推荐时间",
+    "是否已发送",
+    "发送渠道",
+    "推荐话术",
+    "推荐结果",
+    "话术复制次数",
+    "链接复制次数",
+  ];
+  const body = rows.map((r) => [
+    r.no,
+    r.consultation_no ?? "",
+    r.youzan_product_id,
+    r.product_name_snapshot,
+    r.product_spec_snapshot,
+    String(r.price_snapshot),
+    r.product_url,
+    r.agent_name ?? r.agent_id,
+    r.recommend_time,
+    SENT_STATUS_LABEL[r.sent_status] ?? r.sent_status,
+    r.send_channel ? (SEND_CHANNEL_LABEL[r.send_channel] ?? r.send_channel) : "",
+    r.recommend_script,
+    RECOMMEND_RESULT_LABEL[r.recommend_result] ?? r.recommend_result,
+    String(r.copied_script_count),
+    String(r.copied_link_count),
+  ]);
+  return { content: toCsv(headers, body), rows: rows.length, columns: headers.length };
+}
+
 /**
  * 生成全量快照导出包（ADR-001：单向导出，不做增量 diff）。
  * 全量而非增量：数据量在千级，快照更易校验，也便于首次在 WPS 侧初始化。
@@ -193,6 +295,8 @@ export function exportSnapshot(): ExportResult {
     { table: "qa", name: "qa.csv", build: buildQaCsv },
     { table: "consultation", name: "consultation.csv", build: buildConsultCsv },
     { table: "qa_match", name: "qa_match.csv", build: buildMatchCsv },
+    { table: "product", name: "product.csv", build: buildProductCsv },
+    { table: "recommendation", name: "recommendation.csv", build: buildRecommendationCsv },
   ];
 
   const files: ExportFileInfo[] = [];

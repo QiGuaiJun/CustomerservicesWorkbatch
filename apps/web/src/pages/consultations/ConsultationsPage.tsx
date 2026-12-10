@@ -21,15 +21,19 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { Dayjs } from "dayjs";
-import { DownloadOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { DownloadOutlined, PlusOutlined, ReloadOutlined, ShoppingOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
+import { useNavigate } from "react-router-dom";
 import {
   CHANNEL_LABEL,
   CHANNELS,
+  RECOMMEND_RESULT_LABEL,
   RESOLUTION_LABEL,
   RESOLUTION_STATUSES,
+  SENT_STATUS_LABEL,
   type Channel,
   type ConsultationItem,
+  type RecommendationItem,
   type ResolutionStatus,
 } from "@csw/shared";
 import { api } from "@/features/api/client";
@@ -65,6 +69,7 @@ function detailItems(row: ConsultationItem) {
 
 export default function ConsultationsPage() {
   const { message } = App.useApp();
+  const navigate = useNavigate();
   const { agent } = useAuth();
   const isManager = agent?.role === "manager";
 
@@ -85,6 +90,7 @@ export default function ConsultationsPage() {
   const [createForm] = Form.useForm<CreateFormValues>();
 
   const [detail, setDetail] = useState<ConsultationItem | null>(null);
+  const [detailRecs, setDetailRecs] = useState<RecommendationItem[]>([]);
   const [noteDraft, setNoteDraft] = useState("");
   const [savingNote, setSavingNote] = useState(false);
 
@@ -119,6 +125,11 @@ export default function ConsultationsPage() {
   const openDetail = (row: ConsultationItem) => {
     setDetail(row);
     setNoteDraft(row.resolutionNote ?? "");
+    setDetailRecs([]);
+    void api
+      .listRecommendations({ consultationNo: row.no, pageSize: 50 })
+      .then((res) => setDetailRecs(res.items))
+      .catch(() => undefined);
   };
 
   const submitCreate = async () => {
@@ -448,6 +459,55 @@ export default function ConsultationsPage() {
                 </div>
               </div>
             )}
+
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <Typography.Text strong style={{ fontSize: 13 }}>
+                  关联商品推荐（{detailRecs.length}）
+                </Typography.Text>
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<ShoppingOutlined />}
+                  onClick={() =>
+                    navigate(
+                      `/products?consultationNo=${encodeURIComponent(detail.no)}&q=${encodeURIComponent(detail.question)}`,
+                    )
+                  }
+                >
+                  去推荐商品
+                </Button>
+              </div>
+              {detailRecs.length > 0 ? (
+                <Space direction="vertical" size={6} style={{ width: "100%", marginTop: 6 }}>
+                  {detailRecs.map((rec) => (
+                    <div
+                      key={rec.no}
+                      style={{
+                        border: "1px solid #eef0f3",
+                        borderRadius: 6,
+                        padding: "6px 10px",
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span style={{ fontWeight: 500 }}>{rec.productNameSnapshot}</span>
+                        <span style={{ fontFamily: "monospace", color: "#8b95a5" }}>{rec.no}</span>
+                      </div>
+                      <Space size={6} style={{ marginTop: 4 }}>
+                        <Tag color={rec.sentStatus === "sent" ? "success" : "default"}>
+                          {SENT_STATUS_LABEL[rec.sentStatus]}
+                        </Tag>
+                        <Tag>{RECOMMEND_RESULT_LABEL[rec.recommendResult]}</Tag>
+                        <span style={{ color: "#8b95a5" }}>¥{rec.priceSnapshot}</span>
+                      </Space>
+                    </div>
+                  ))}
+                </Space>
+              ) : (
+                <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 4 }}>暂无关联推荐记录</div>
+              )}
+            </div>
 
             <div>
               <Typography.Text strong style={{ fontSize: 13 }}>

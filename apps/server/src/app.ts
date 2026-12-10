@@ -13,11 +13,16 @@ import { modelRoutes } from "./modules/model/model.routes";
 import { importRoutes } from "./modules/import/import.routes";
 import { indexRoutes } from "./modules/search/index.routes";
 import { feedbackRoutes } from "./modules/feedback/feedback.routes";
+import { productRoutes } from "./modules/product/product.routes";
+import { recommendationRoutes } from "./modules/recommendation/recommendation.routes";
+import { analyticsRoutes } from "./modules/analytics/analytics.routes";
+import { knowledgeRoutes } from "./modules/knowledge/knowledge.routes";
+import { qualityRoutes } from "./modules/quality/quality.routes";
 
 export const app = express();
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "15mb" }));
 
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "csw-server" });
@@ -37,6 +42,11 @@ protectedApi.use("/models", modelRoutes);
 protectedApi.use("/import", importRoutes);
 protectedApi.use("/index", indexRoutes);
 protectedApi.use("/feedback", feedbackRoutes);
+protectedApi.use("/products", productRoutes);
+protectedApi.use("/recommendations", recommendationRoutes);
+protectedApi.use("/analytics", analyticsRoutes);
+protectedApi.use("/knowledge", knowledgeRoutes);
+protectedApi.use("/quality", qualityRoutes);
 app.use("/api", protectedApi);
 
 app.use((_req, res) => {

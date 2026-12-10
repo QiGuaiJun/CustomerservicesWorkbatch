@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { QaItem, SearchHit } from "@csw/shared";
+import type { DocSearchHit, ProductItem, QaItem, SearchHit } from "@csw/shared";
 
 /**
  * 引用校验是防幻觉的最后一道硬闸门，必须单独覆盖：
@@ -34,7 +34,7 @@ vi.mock("./search.service", () => ({
     hits.length > 0 && (hits[0].score >= 0.62 || (hits[0].vectorScore ?? 0) >= 0.82),
 }));
 
-const { generateAnswer } = await import("./generate");
+const { generateAnswer, generateGeneralAnswer } = await import("./generate");
 
 function makeQa(overrides: Partial<QaItem> = {}): QaItem {
   return {
@@ -66,7 +66,7 @@ describe("generateAnswer 闸门与降级", () => {
     expect(result.mode).toBe("rejected");
     expect(result.citations).toEqual([]);
     expect(result.provider).toBeNull();
-    expect(result.text).toContain("未找到足够可靠的知识依据");
+    expect(result.text).toContain("实时外部信息或非客服业务范围");
   });
 
   it("没有任何检索结果时拒答", async () => {
@@ -126,5 +126,71 @@ describe("generateAnswer 闸门与降级", () => {
     const hit: SearchHit = { qa: makeQa(), score: 0.58, matchedOn: "question", vectorScore: 0.7 };
     const result = await generateAnswer("模糊问题", [hit]);
     expect(result.mode).toBe("rejected");
+  });
+
+  it("方案 A：QA 未命中但产品说明书/医药书库命中时，自动联动返回内部资料摘录", async () => {
+    const docHit: DocSearchHit = {
+      docNo: "MD-001",
+      docKind: "medical",
+      docName: "本草纲目·草部",
+      docType: "医学书籍",
+      evidenceLevel: "高（权威典籍/国家药典）",
+      version: "v1",
+      sectionPath: "石斛",
+      pageNo: 12,
+      content: "石斛甘平无毒，主伤中，除痹，下气，补五脏虚劳羸瘦，强阴。",
+      score: 0.65,
+    };
+    const result = await generateAnswer("本草纲目怎么记载石斛的", [], { docHits: [docHit] });
+    expect(result.mode).toBe("excerpt");
+    expect(result.sourceKind).toBe("knowledge");
+    expect(result.medical).toBe(true);
+    expect(result.text).toContain("本草纲目·草部");
+  });
+
+  it("方案 A：QA 未命中但商品目录命中时，联动商品信息作答（未配模型时回退原文摘录）", async () => {
+    const product: ProductItem = {
+      youzanProductId: "SS-0001",
+      productName: "森山铁皮枫斗颗粒",
+      productCategory: "铁皮枫斗",
+      spec: "3g*20袋",
+      price: 298,
+      productStatus: "on_sale",
+      productUrl: "https://example.com/p/1",
+      imageUrl: null,
+      highlights: "每日1-2次，每次1袋温开水冲服",
+      createdAt: "2026-12-01 00:00:00",
+      updatedAt: "2026-12-01 00:00:00",
+      syncState: "exported",
+    };
+    const result = await generateAnswer("铁皮枫斗颗粒规格是多少", [], { products: [product] });
+    expect(result.mode).toBe("excerpt");
+    expect(result.sourceKind).toBe("knowledge");
+    expect(result.text).toContain("森山铁皮枫斗颗粒");
+  });
+
+  it("非业务实时问句（如明天天气怎么样）即使古籍含相同字词也直接拒答", async () => {
+    const fakeDocHit: DocSearchHit = {
+      docNo: "MD-001",
+      docKind: "medical",
+      docName: "黄帝内经·素问",
+      docType: "医学书籍",
+      evidenceLevel: "高（权威典籍/国家药典）",
+      version: "v1",
+      sectionPath: "五常政大论",
+      pageNo: 170,
+      content: "天气赋之，阴阳之气，高下之理。",
+      score: 0.9,
+    };
+    const result = await generateAnswer("明天天气怎么样", [], { docHits: [fakeDocHit] });
+    expect(result.mode).toBe("rejected");
+    expect(result.provider).toBeNull();
+  });
+
+  it("方案 B：无可用模型时按需通用参考优雅提示而非抛错", async () => {
+    const result = await generateGeneralAnswer("明天天气怎么样");
+    expect(result.mode).toBe("rejected");
+    expect(result.sourceKind).toBe("general");
+    expect(result.text).toContain("尚未配置可用的生成模型");
   });
 });

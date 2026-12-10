@@ -6,6 +6,11 @@ import HomePage from "./pages/home/HomePage";
 import AskPage from "./pages/ask/AskPage";
 import QaPage from "./pages/qa/QaPage";
 import ConsultationsPage from "./pages/consultations/ConsultationsPage";
+import ProductsPage from "./pages/products/ProductsPage";
+import ProductKnowledgePage from "./pages/knowledge/ProductKnowledgePage";
+import MedicalKnowledgePage from "./pages/knowledge/MedicalKnowledgePage";
+import AnalyticsPage from "./pages/analytics/AnalyticsPage";
+import QualityPage from "./pages/quality/QualityPage";
 import DataCenterPage from "./pages/data/DataCenterPage";
 import SettingsPage from "./pages/settings/SettingsPage";
 import PlaceholderPage from "./pages/placeholder/PlaceholderPage";
@@ -26,26 +31,11 @@ export default function App() {
         <Route path="/ask" element={<AskPage />} />
         <Route path="/qa" element={<QaPage />} />
         <Route path="/consultations" element={<ConsultationsPage />} />
-        <Route
-          path="/products"
-          element={<PlaceholderPage title="商品推荐" milestone="M3" desc="商品搜索、推荐清单、话术与链接复制、发送状态与结果回填。" />}
-        />
-        <Route
-          path="/knowledge/product"
-          element={<PlaceholderPage title="产品知识库" milestone="M4" desc="结构化产品资料，保留原始说明书，与 QA、商品双向关联。" />}
-        />
-        <Route
-          path="/knowledge/medical"
-          element={<PlaceholderPage title="医药知识库" milestone="M4" desc="医学文献与说明书上传、章节切分、审核后建索引，检索结果标注证据等级。" />}
-        />
-        <Route
-          path="/analytics"
-          element={<PlaceholderPage title="客服数据分析" milestone="M5" desc="咨询量、解决率、QA 采用率、知识库效果，指标可下钻到明细核对。" />}
-        />
-        <Route
-          path="/quality"
-          element={<PlaceholderPage title="AI 质检" milestone="M5" desc="六维度质检，AI 仅提示风险，高风险由管理人员人工复核。" />}
-        />
+        <Route path="/products" element={<ProductsPage />} />
+        <Route path="/knowledge/product" element={<ProductKnowledgePage />} />
+        <Route path="/knowledge/medical" element={<MedicalKnowledgePage />} />
+        <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route path="/quality" element={<QualityPage />} />
         <Route path="/data" element={<DataCenterPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<PlaceholderPage title="页面不存在" milestone="—" desc="请从左侧导航选择模块。" />} />

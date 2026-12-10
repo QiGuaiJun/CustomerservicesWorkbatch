@@ -17,7 +17,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { PlusOutlined } from "@ant-design/icons";
-import { CATEGORIES, QA_STATUS_LABEL, type QaItem, type QaStatus } from "@csw/shared";
+import { CATEGORIES, QA_STATUS_LABEL, type ProductItem, type QaItem, type QaStatus } from "@csw/shared";
 import { api, type QaStats } from "@/features/api/client";
 
 const STATUS_COLOR: Record<QaStatus, string> = {
@@ -39,12 +39,14 @@ interface QaFormValues {
   answer: string;
   category: string;
   caution?: string;
+  relatedProductId?: string | null;
 }
 
 export default function QaPage() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<QaItem[]>([]);
   const [stats, setStats] = useState<QaStats | null>(null);
+  const [products, setProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -77,6 +79,13 @@ export default function QaPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    void api
+      .listProducts({ pageSize: 200 })
+      .then((res) => setProducts(res.items))
+      .catch(() => undefined);
+  }, []);
+
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
@@ -91,6 +100,7 @@ export default function QaPage() {
       answer: row.answer,
       category: row.category,
       caution: row.caution ?? undefined,
+      relatedProductId: row.relatedProductId ?? undefined,
     });
     setDrawerOpen(true);
   };
@@ -110,6 +120,7 @@ export default function QaPage() {
       similar,
       caution: values.caution ?? null,
       isMedical: values.category === "医药安全",
+      relatedProductId: values.relatedProductId ?? null,
     };
 
     setSubmitting(true);
@@ -310,6 +321,18 @@ export default function QaPage() {
           </Form.Item>
           <Form.Item name="category" label="知识分类" rules={[{ required: true, message: "请选择分类" }]}>
             <Select options={CATEGORIES.map((c) => ({ value: c, label: c }))} placeholder="选择分类" />
+          </Form.Item>
+          <Form.Item name="relatedProductId" label="关联有赞商品（选填）" extra="绑定后，智能问答页命中本 QA 时会自动展示该商品">
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="选择关联商品"
+              options={products.map((p) => ({
+                value: p.youzanProductId,
+                label: `${p.productName}（${p.youzanProductId} · ¥${p.price}）`,
+              }))}
+            />
           </Form.Item>
           <Form.Item name="caution" label="注意事项" extra="回复限制与风险提示；分类为「医药安全」时建议必填">
             <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} placeholder="例如：不得给出超出说明书的加量建议" />

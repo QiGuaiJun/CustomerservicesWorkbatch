@@ -52,6 +52,8 @@ export interface QaItem {
   status: QaStatus;
   caution: string | null;
   isMedical: boolean;
+  /** 关联有赞商品 ID（T03 字段，用于问答页展示关联商品） */
+  relatedProductId?: string | null;
   usedCount: number;
   createdAt: string;
   updatedAt: string;
@@ -87,7 +89,7 @@ export interface SearchHit {
   vectorScore?: number;
 }
 
-export type AnswerMode = "generated" | "excerpt" | "rejected";
+export type AnswerMode = "generated" | "excerpt" | "rejected" | "general_ai";
 
 export interface AnswerResult {
   mode: AnswerMode;
@@ -95,6 +97,8 @@ export interface AnswerResult {
   citations: SearchHit[];
   medical: boolean;
   threshold: number;
+  /** 回答依据来源：qa=标准QA，knowledge=说明书/医药典籍/商品目录，general=无库依据通用参考 */
+  sourceKind?: "qa" | "knowledge" | "general";
   /** 实际生成所用的模型标识；null 表示未调用模型（拒答、摘录或降级） */
   provider?: string | null;
   /** 非空表示发生了降级，界面需如实提示 */
@@ -171,4 +175,311 @@ export interface AiUsageSummary {
     errorMessage: string | null;
     createdAt: string;
   }>;
+}
+
+/** M3 商品上下架状态（T05） */
+export const PRODUCT_STATUSES = ["on_sale", "off_sale"] as const;
+export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+
+export const PRODUCT_STATUS_LABEL: Record<ProductStatus, string> = {
+  on_sale: "在售",
+  off_sale: "下架",
+};
+
+export interface ProductItem {
+  youzanProductId: string;
+  productName: string;
+  productCategory: string;
+  spec: string;
+  price: number;
+  productStatus: ProductStatus;
+  /** 有赞原始商品链接，禁止自行拼接 */
+  productUrl: string;
+  imageUrl: string | null;
+  /** 商品核心卖点 / 适用人群简述，用于本地模板话术 */
+  highlights: string | null;
+  createdAt: string;
+  updatedAt: string;
+  syncState: "dirty" | "exported";
+}
+
+/** M3 推荐发送状态（T06）——与「已复制」「推荐结果」严格独立 */
+export const SENT_STATUSES = ["unsent", "sent"] as const;
+export type SentStatus = (typeof SENT_STATUSES)[number];
+
+export const SENT_STATUS_LABEL: Record<SentStatus, string> = {
+  unsent: "未发送",
+  sent: "已发送",
+};
+
+export const SEND_CHANNELS = ["wecom", "wechat", "phone", "other"] as const;
+export type SendChannel = (typeof SEND_CHANNELS)[number];
+
+export const SEND_CHANNEL_LABEL: Record<SendChannel, string> = {
+  wecom: "企业微信",
+  wechat: "普通微信",
+  phone: "电话",
+  other: "其他",
+};
+
+/** M3 推荐结果（T06）——不得由「已发送」推断 */
+export const RECOMMEND_RESULTS = ["no_feedback", "interested", "purchased", "other"] as const;
+export type RecommendResult = (typeof RECOMMEND_RESULTS)[number];
+
+export const RECOMMEND_RESULT_LABEL: Record<RecommendResult, string> = {
+  no_feedback: "未反馈",
+  interested: "有兴趣",
+  purchased: "已购买",
+  other: "其他",
+};
+
+export interface RecommendationItem {
+  no: string;
+  consultationNo: string | null;
+  youzanProductId: string;
+  productNameSnapshot: string;
+  productSpecSnapshot: string;
+  priceSnapshot: number;
+  productUrl: string;
+  agentId: string;
+  agentName?: string;
+  recommendTime: string;
+  sentStatus: SentStatus;
+  sendChannel: SendChannel | null;
+  recommendScript: string;
+  recommendResult: RecommendResult;
+  /** 独立打点：话术复制次数与链接复制次数，不影响 sentStatus / recommendResult */
+  copiedScriptCount: number;
+  copiedLinkCount: number;
+  updatedAt: string;
+  syncState: "dirty" | "exported";
+}
+
+/** M5 数据分析看板（I01~I07） */
+export interface AnalyticsOverview {
+  dateFrom: string;
+  dateTo: string;
+  totalConsult: number;
+  resolved: number;
+  pending: number;
+  /** 分母 = 总咨询 - 待处理（排除待处理） */
+  closed: number;
+  /** 解决率（百分比，保留 1 位小数）；分母为 0 时为 null */
+  resolutionRate: number | null;
+  totalRecommendations: number;
+  sentRecommendations: number;
+  purchasedRecommendations: number;
+  qaMatchCount: number;
+  qaAdoptCount: number;
+  qaAdoptRate: number | null;
+  gapFeedbackCount: number;
+}
+
+export interface ChannelAnalyticsRow {
+  channel: Channel;
+  label: string;
+  total: number;
+  resolved: number;
+  pending: number;
+  closed: number;
+  resolutionRate: number | null;
+}
+
+export interface AgentAnalyticsRow {
+  agentId: string;
+  agentName: string;
+  role: AgentRole;
+  totalConsult: number;
+  resolved: number;
+  pending: number;
+  closed: number;
+  resolutionRate: number | null;
+  qaAdopted: number;
+  recommendCount: number;
+  sentRecommendCount: number;
+  purchasedRecommendCount: number;
+}
+
+export interface QaEffectRow {
+  qaId: string;
+  question: string;
+  category: string;
+  matchCount: number;
+  adoptCount: number;
+  adoptRate: number | null;
+  usedCount: number;
+}
+
+export interface DailyTrendRow {
+  date: string;
+  total: number;
+  resolved: number;
+  pending: number;
+}
+
+export interface AnalyticsSummary {
+  overview: AnalyticsOverview;
+  channels: ChannelAnalyticsRow[];
+  agents: AgentAnalyticsRow[];
+  topQa: QaEffectRow[];
+  gapQuestions: FeedbackItem[];
+  trend: DailyTrendRow[];
+}
+
+/** M4 资料库审核状态（T09 / T10） */
+export const DOC_REVIEW_STATUSES = ["pending", "published", "rejected", "disabled"] as const;
+export type DocReviewStatus = (typeof DOC_REVIEW_STATUSES)[number];
+
+export const DOC_REVIEW_STATUS_LABEL: Record<DocReviewStatus, string> = {
+  pending: "待审核",
+  published: "已发布",
+  rejected: "已驳回",
+  disabled: "已停用",
+};
+
+/** M4 产品知识资料（T09） */
+export interface ProductDocItem {
+  productNo: string;
+  youzanProductId: string | null;
+  productName: string;
+  productCategory: string;
+  ingredients: string;
+  specification: string;
+  instructions: string;
+  precautions: string;
+  contraindications: string;
+  sourceFile: string | null;
+  sourceText: string;
+  version: string;
+  reviewStatus: DocReviewStatus;
+  createdAt: string;
+  updatedAt: string;
+  syncState: "dirty" | "exported";
+}
+
+/** M4 医药知识资料类型与证据等级（T10） */
+export const MEDICAL_DOC_TYPES = [
+  "药品说明书",
+  "专业文献",
+  "医学书籍",
+  "疾病知识",
+  "培训材料",
+  "科普资料",
+] as const;
+export type MedicalDocType = (typeof MEDICAL_DOC_TYPES)[number];
+
+export const EVIDENCE_LEVELS = [
+  "高（官方说明书/临床指南）",
+  "中（专业文献/教材）",
+  "低（科普/培训材料）",
+] as const;
+export type EvidenceLevel = (typeof EVIDENCE_LEVELS)[number];
+
+export interface MedicalDocItem {
+  docNo: string;
+  docName: string;
+  docType: MedicalDocType;
+  evidenceLevel: EvidenceLevel;
+  version: string;
+  sourceFile: string | null;
+  rawText: string;
+  /** false 表示扫描件/无文本层，标记「需人工录入」（首期不做 OCR） */
+  hasTextLayer: boolean;
+  reviewStatus: DocReviewStatus;
+  chunkCount: number;
+  createdAt: string;
+  updatedAt: string;
+  syncState: "dirty" | "exported";
+}
+
+export interface DocChunkItem {
+  id: number;
+  docNo: string;
+  docKind: "product" | "medical";
+  chunkIndex: number;
+  sectionPath: string;
+  pageNo: number | null;
+  content: string;
+  docName: string;
+  docType: string;
+  evidenceLevel: string | null;
+  version: string;
+}
+
+export interface DocSearchHit {
+  docNo: string;
+  docKind: "product" | "medical";
+  docName: string;
+  docType: string;
+  evidenceLevel: string | null;
+  version: string;
+  sectionPath: string;
+  pageNo: number | null;
+  content: string;
+  score: number;
+}
+
+/** M5 AI 质检（J01~J05） */
+export const RISK_LEVELS = ["normal", "attention", "high"] as const;
+export type RiskLevel = (typeof RISK_LEVELS)[number];
+
+export const RISK_LEVEL_LABEL: Record<RiskLevel, string> = {
+  normal: "正常",
+  attention: "需关注",
+  high: "高风险",
+};
+
+export const QUALITY_REVIEW_STATES = ["unreviewed", "confirmed_risk", "false_positive", "coached"] as const;
+export type QualityReviewState = (typeof QUALITY_REVIEW_STATES)[number];
+
+export const QUALITY_REVIEW_STATE_LABEL: Record<QualityReviewState, string> = {
+  unreviewed: "待人工复核",
+  confirmed_risk: "确认风险",
+  false_positive: "误报解除",
+  coached: "已辅导归档",
+};
+
+export interface QualityDimensionScores {
+  /** 规范性 */
+  normative: number;
+  /** 准确性 */
+  accuracy: number;
+  /** 产品信息 */
+  productInfo: number;
+  /** 医药风险 */
+  medicalRisk: number;
+  /** 服务态度 */
+  attitude: number;
+  /** 推荐合规 */
+  recommendCompliance: number;
+}
+
+export interface QualityCheckItem {
+  id: number;
+  consultationNo: string;
+  agentId: string;
+  agentName?: string;
+  questionText: string;
+  adoptedAnswer: string | null;
+  mode: "rule" | "ai";
+  provider: string | null;
+  scores: QualityDimensionScores;
+  totalScore: number;
+  riskLevel: RiskLevel;
+  issues: string[];
+  suggestion: string;
+  reviewState: QualityReviewState;
+  reviewNote: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface QualityRuleConfig {
+  medicalForbiddenWords: string[];
+  attitudeWarningWords: string[];
+  highRiskScoreThreshold: number;
+  highRiskMedicalThreshold: number;
+  aiPromptTemplate: string;
+  updatedAt: string;
 }

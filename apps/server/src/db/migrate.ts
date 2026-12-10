@@ -212,4 +212,169 @@ export function migrate(): void {
     `);
     db.exec("PRAGMA user_version = 6");
   }
+
+  /**
+   * v7：M3 商品推荐。
+   * - qa.related_product_id：关联有赞商品 ID，问答页据此联动右侧推荐商品
+   * - product（T05）：有赞商品信息表，商品链接只存原始值，禁止拼接
+   * - recommendation（T06）：推荐记录表，保存商品快照，已复制/已发送/已购买三态严格独立
+   */
+  if (row.user_version < 7) {
+    const qaCols = db.prepare("PRAGMA table_info(qa)").all() as Array<{ name: string }>;
+    if (!qaCols.some((c) => c.name === "related_product_id")) {
+      db.exec("ALTER TABLE qa ADD COLUMN related_product_id TEXT");
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_qa_product ON qa(related_product_id);
+
+      CREATE TABLE IF NOT EXISTS product (
+        youzan_product_id TEXT PRIMARY KEY,
+        product_name      TEXT NOT NULL,
+        product_category  TEXT NOT NULL DEFAULT '',
+        spec              TEXT NOT NULL DEFAULT '',
+        price             REAL NOT NULL DEFAULT 0,
+        product_status    TEXT NOT NULL DEFAULT 'on_sale',
+        product_url       TEXT NOT NULL DEFAULT '',
+        image_url         TEXT,
+        highlights        TEXT,
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL,
+        sync_state        TEXT NOT NULL DEFAULT 'dirty'
+      );
+      CREATE INDEX IF NOT EXISTS idx_product_status ON product(product_status);
+      CREATE INDEX IF NOT EXISTS idx_product_category ON product(product_category);
+
+      CREATE TABLE IF NOT EXISTS recommendation (
+        no                    TEXT PRIMARY KEY,
+        consultation_no       TEXT,
+        youzan_product_id     TEXT NOT NULL,
+        product_name_snapshot TEXT NOT NULL,
+        product_spec_snapshot TEXT NOT NULL DEFAULT '',
+        price_snapshot        REAL NOT NULL DEFAULT 0,
+        product_url           TEXT NOT NULL DEFAULT '',
+        agent_id              TEXT NOT NULL,
+        recommend_time        TEXT NOT NULL,
+        sent_status           TEXT NOT NULL DEFAULT 'unsent',
+        send_channel          TEXT,
+        recommend_script      TEXT NOT NULL DEFAULT '',
+        recommend_result      TEXT NOT NULL DEFAULT 'no_feedback',
+        copied_script_count   INTEGER NOT NULL DEFAULT 0,
+        copied_link_count     INTEGER NOT NULL DEFAULT 0,
+        updated_at            TEXT NOT NULL,
+        sync_state            TEXT NOT NULL DEFAULT 'dirty'
+      );
+      CREATE INDEX IF NOT EXISTS idx_recommend_consult ON recommendation(consultation_no);
+      CREATE INDEX IF NOT EXISTS idx_recommend_product ON recommendation(youzan_product_id);
+      CREATE INDEX IF NOT EXISTS idx_recommend_agent ON recommendation(agent_id);
+      CREATE INDEX IF NOT EXISTS idx_recommend_time ON recommendation(recommend_time);
+    `);
+    db.exec("PRAGMA user_version = 7");
+  }
+
+  /**
+   * v8：M4 资料库（T09 产品知识资料、T10 医药知识资料、doc_chunk 章节切片索引）。
+   * 未审核/停用资料不进入 doc_chunk，下架时立即清理索引。
+   */
+  if (row.user_version < 8) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS product_doc (
+        product_no        TEXT PRIMARY KEY,
+        youzan_product_id TEXT,
+        product_name      TEXT NOT NULL,
+        product_category  TEXT NOT NULL DEFAULT '',
+        ingredients       TEXT NOT NULL DEFAULT '',
+        specification     TEXT NOT NULL DEFAULT '',
+        instructions      TEXT NOT NULL DEFAULT '',
+        precautions       TEXT NOT NULL DEFAULT '',
+        contraindications TEXT NOT NULL DEFAULT '',
+        source_file       TEXT,
+        source_text       TEXT NOT NULL DEFAULT '',
+        version           TEXT NOT NULL DEFAULT 'v1.0',
+        review_status     TEXT NOT NULL DEFAULT 'pending',
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL,
+        sync_state        TEXT NOT NULL DEFAULT 'dirty'
+      );
+      CREATE INDEX IF NOT EXISTS idx_pdoc_status ON product_doc(review_status);
+      CREATE INDEX IF NOT EXISTS idx_pdoc_product ON product_doc(youzan_product_id);
+
+      CREATE TABLE IF NOT EXISTS medical_doc (
+        doc_no         TEXT PRIMARY KEY,
+        doc_name       TEXT NOT NULL,
+        doc_type       TEXT NOT NULL DEFAULT '药品说明书',
+        evidence_level TEXT NOT NULL DEFAULT '高（官方说明书/临床指南）',
+        version        TEXT NOT NULL DEFAULT 'v1.0',
+        source_file    TEXT,
+        raw_text       TEXT NOT NULL DEFAULT '',
+        has_text_layer INTEGER NOT NULL DEFAULT 1,
+        review_status  TEXT NOT NULL DEFAULT 'pending',
+        chunk_count    INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL,
+        updated_at     TEXT NOT NULL,
+        sync_state     TEXT NOT NULL DEFAULT 'dirty'
+      );
+      CREATE INDEX IF NOT EXISTS idx_mdoc_status ON medical_doc(review_status);
+      CREATE INDEX IF NOT EXISTS idx_mdoc_type ON medical_doc(doc_type);
+
+      CREATE TABLE IF NOT EXISTS doc_chunk (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_no         TEXT NOT NULL,
+        doc_kind       TEXT NOT NULL,
+        chunk_index    INTEGER NOT NULL,
+        section_path   TEXT NOT NULL DEFAULT '正文',
+        page_no        INTEGER,
+        content        TEXT NOT NULL,
+        doc_name       TEXT NOT NULL,
+        doc_type       TEXT NOT NULL,
+        evidence_level TEXT,
+        version        TEXT NOT NULL DEFAULT 'v1.0'
+      );
+      CREATE INDEX IF NOT EXISTS idx_chunk_doc ON doc_chunk(doc_no, doc_kind);
+      CREATE INDEX IF NOT EXISTS idx_chunk_kind_type ON doc_chunk(doc_kind, doc_type);
+    `);
+    db.exec("PRAGMA user_version = 8");
+  }
+
+  /**
+   * v9：M5 AI 质检（J01~J05）。
+   * - quality_check：六维评分、风险分级与高风险人工复核记录（仅提示风险，不自动处罚）
+   * - quality_rule：质检敏感词、高风险阈值与提示词模板配置
+   */
+  if (row.user_version < 9) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS quality_check (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        consultation_no  TEXT NOT NULL,
+        agent_id         TEXT NOT NULL,
+        question_text    TEXT NOT NULL,
+        adopted_answer   TEXT,
+        mode             TEXT NOT NULL DEFAULT 'rule',
+        provider         TEXT,
+        scores_json      TEXT NOT NULL,
+        total_score      REAL NOT NULL,
+        risk_level       TEXT NOT NULL DEFAULT 'normal',
+        issues_json      TEXT NOT NULL DEFAULT '[]',
+        suggestion       TEXT NOT NULL DEFAULT '',
+        review_state     TEXT NOT NULL DEFAULT 'unreviewed',
+        review_note      TEXT,
+        reviewed_by      TEXT,
+        reviewed_at      TEXT,
+        created_at       TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_qc_consult ON quality_check(consultation_no);
+      CREATE INDEX IF NOT EXISTS idx_qc_risk ON quality_check(risk_level, review_state);
+      CREATE INDEX IF NOT EXISTS idx_qc_created ON quality_check(created_at);
+
+      CREATE TABLE IF NOT EXISTS quality_rule (
+        id                         INTEGER PRIMARY KEY CHECK (id = 1),
+        medical_forbidden_words    TEXT NOT NULL,
+        attitude_warning_words     TEXT NOT NULL,
+        high_risk_score_threshold  INTEGER NOT NULL DEFAULT 70,
+        high_risk_medical_threshold INTEGER NOT NULL DEFAULT 65,
+        ai_prompt_template         TEXT NOT NULL,
+        updated_at                 TEXT NOT NULL
+      );
+    `);
+    db.exec("PRAGMA user_version = 9");
+  }
 }

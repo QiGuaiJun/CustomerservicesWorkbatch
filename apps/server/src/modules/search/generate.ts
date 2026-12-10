@@ -1,4 +1,4 @@
-import type { AnswerResult, SearchHit } from "@csw/shared";
+import type { AnswerResult, DocSearchHit, ProductItem, SearchHit } from "@csw/shared";
 import { REJECT_THRESHOLD, isReliable } from "./search.service";
 import { hasMedicalIntent } from "./intent";
 import { withFailover, type AttemptOutcome, type AttemptLog } from "../model/failover";
@@ -169,23 +169,236 @@ function describeAttempts(attempts: AttemptLog[]): string {
   return parts.join("、") || "无可用模型";
 }
 
+export interface ExtraKnowledgeContext {
+  docHits?: DocSearchHit[];
+  products?: ProductItem[];
+}
+
+const DOC_RELIABLE_SCORE = 0.5;
+/** 明显的实时外部信息或非客服业务闲聊，不联动医药古籍/说明书，直接 0 Token 拒答 */
+const NON_BUSINESS_QUERY =
+  /(今天|明天|后天|昨天|最近|这周|周末).*(天气|气温|下雨|下雪|温度|几度)|天气(怎么样|预报|如何)|现在几点|今天星期几|今天几号|股票|大盘|彩票|汇率|新闻头条/;
+
+export function isNonBusinessQuery(query: string): boolean {
+  return NON_BUSINESS_QUERY.test(query.trim());
+}
+
+const EXTRA_KNOWLEDGE_PROMPT = `你是医药健康类电商的客服助理。当前未命中标准 QA，请严格依据下方「内部参考资料（产品说明书/医药书库/商品目录）」回答客户问题：
+1. 只依据给定资料作答，不得编造资料之外的功效、剂量、价格或链接。
+2. 回答末尾或行文中自然说明依据来源（例如《说明书名》或商品名称）。
+3. 若涉及特殊人群（孕妇、儿童、慢病患者等）或用药问题，必须提醒以说明书与医师意见为准。
+4. 直接输出自然、清晰的中文回复正文即可，不要输出 JSON 或 markdown 代码块。`;
+
+const GENERAL_AI_SYSTEM_PROMPT = `你是医药健康电商客服的内部参考顾问。当前问题在企业内部知识库（标准 QA、产品说明书、商品目录、医药图书馆）中均未查到直接记录，客服正在主动请求你的通用参考意见。
+请严格遵守：
+1. 若问题属于非客服业务或实时外部信息（如明天天气、股票、新闻、闲聊等），请直接礼貌说明“这属于实时信息或非客服业务范围，系统无法查询”，并给出简短的礼貌引导话术，不要编造事实。
+2. 若问题属于医药健康、营养养生、中医常识等延伸咨询，请基于通用专业常识给出客观、谨慎的参考思路：
+   - 严禁承诺疗效、根治、包治百病；
+   - 严禁建议停药或替代正规医院诊疗；
+   - 涉及孕妇、哺乳期、儿童、慢病或用药人群时，必须提醒咨询专业医师/药师。
+3. 回答简洁清晰，便于客服审阅后参考使用。`;
+
+function buildExtraExcerpt(docHits: DocSearchHit[], products: ProductItem[], medical: boolean, note: string): AnswerResult {
+  const parts: string[] = [];
+  if (docHits.length > 0) {
+    parts.push(
+      ...docHits.slice(0, 2).map((d) => {
+        const loc = d.pageNo ? `${d.sectionPath} · 第${d.pageNo}页` : d.sectionPath;
+        return `【${d.docName}（${loc}）】\n${d.content.slice(0, 400)}`;
+      }),
+    );
+  }
+  if (products.length > 0) {
+    parts.push(
+      ...products.slice(0, 2).map(
+        (p) =>
+          `【商品目录 · ${p.productName}】规格：${p.spec || "标准规格"}｜参考价：¥${p.price}${p.highlights ? `\n说明：${p.highlights.slice(0, 240)}` : ""}`,
+      ),
+    );
+  }
+  return {
+    mode: "excerpt",
+    sourceKind: "knowledge",
+    medical,
+    threshold: REJECT_THRESHOLD,
+    citations: [],
+    text: `${parts.join("\n\n")}\n\n以上为企业内部知识库原文摘录（未命中标准 QA，已自动联动说明书/医药书库/商品目录）。${note}`,
+    provider: null,
+    degradedReason: note,
+  };
+}
+
 /**
- * 三段闸门 + 降级链：
- * 1. 置信度不足 → 拒答，不调模型
+ * 四库联动（方案 A）：QA 未命中时，尝试基于产品说明书、医药图书馆、商品目录有据作答。
+ */
+async function generateFromExtraKnowledge(
+  query: string,
+  docHits: DocSearchHit[],
+  products: ProductItem[],
+  medical: boolean,
+): Promise<AnswerResult> {
+  if (medical) {
+    return buildExtraExcerpt(
+      docHits,
+      products,
+      true,
+      "涉及用药、用量及健康诊疗相关问题，仅展示内部资料原文，请以产品说明书与医师意见为准。",
+    );
+  }
+
+  const fragments: string[] = [];
+  docHits.slice(0, 3).forEach((d, idx) => {
+    const loc = d.pageNo ? `${d.sectionPath} 第${d.pageNo}页` : d.sectionPath;
+    fragments.push(`[资料${idx + 1}] 《${d.docName}》（${d.docType} / ${loc}）\n${d.content.slice(0, 500)}`);
+  });
+  products.slice(0, 3).forEach((p, idx) => {
+    fragments.push(
+      `[商品${idx + 1}] ${p.productName}（编号 ${p.youzanProductId}，分类 ${p.productCategory || "未分类"}，规格 ${p.spec || "标准"}，价格 ¥${p.price}）\n卖点/用法：${p.highlights || "无"}`,
+    );
+  });
+
+  const messages: ChatMessage[] = [
+    { role: "system", content: EXTRA_KNOWLEDGE_PROMPT },
+    { role: "user", content: `客户问题：${query}\n\n内部参考资料：\n${fragments.join("\n\n")}` },
+  ];
+
+  const result = await withFailover(
+    "generate",
+    async (resolved) => {
+      try {
+        const res = await resolved.provider.chat(messages, { temperature: 0.2 });
+        const text = res.content.trim();
+        if (!text) return { ok: false as const, error: "模型返回空内容", transport: false };
+        return { ok: true as const, value: { text, provider: resolved.model, usage: res.usage } };
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: err instanceof Error ? err.message : "模型调用失败",
+          transport: true,
+        };
+      }
+    },
+    { usageOf: (v) => v.usage },
+  );
+
+  if (result.value) {
+    return {
+      mode: "generated",
+      sourceKind: "knowledge",
+      medical: false,
+      threshold: REJECT_THRESHOLD,
+      citations: [],
+      text: result.value.text,
+      provider: result.value.provider,
+      degradedReason: null,
+    };
+  }
+
+  const reason =
+    result.attempts.length === 0
+      ? "未配置生成模型，当前展示内部资料原文。"
+      : `模型服务不可用（${describeAttempts(result.attempts)}），已回退为内部资料原文。`;
+  return buildExtraExcerpt(docHits, products, false, reason);
+}
+
+/**
+ * 方案 B：按需手动调用 AI 通用参考草稿（仅在客服主动点击按钮时触发，不自动消耗额度）。
+ */
+export async function generateGeneralAnswer(query: string): Promise<AnswerResult> {
+  const medical = hasMedicalIntent(query);
+  const messages: ChatMessage[] = [
+    { role: "system", content: GENERAL_AI_SYSTEM_PROMPT },
+    { role: "user", content: `客户问题：${query.trim()}` },
+  ];
+
+  const result = await withFailover(
+    "generate",
+    async (resolved) => {
+      try {
+        const res = await resolved.provider.chat(messages, { temperature: 0.3 });
+        const text = res.content.trim();
+        if (!text) return { ok: false as const, error: "模型返回空内容", transport: false };
+        return { ok: true as const, value: { text, provider: resolved.model, usage: res.usage } };
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: err instanceof Error ? err.message : "模型调用失败",
+          transport: true,
+        };
+      }
+    },
+    { usageOf: (v) => v.usage },
+  );
+
+  if (result.value) {
+    return {
+      mode: "general_ai",
+      sourceKind: "general",
+      medical,
+      threshold: REJECT_THRESHOLD,
+      citations: [],
+      text: result.value.text,
+      provider: result.value.provider,
+      degradedReason: null,
+    };
+  }
+
+  return {
+    mode: "rejected",
+    sourceKind: "general",
+    medical,
+    threshold: REJECT_THRESHOLD,
+    citations: [],
+    text:
+      result.attempts.length === 0
+        ? "尚未配置可用的生成模型，无法生成 AI 通用参考草稿。请先在「系统设置 → 模型管理」启用模型。"
+        : `AI 通用参考生成失败（${describeAttempts(result.attempts)}），请稍后重试或转交专业人员确认。`,
+    provider: null,
+    degradedReason: describeAttempts(result.attempts),
+  };
+}
+
+/**
+ * 三段闸门 + 四库联动 + 降级链：
+ * 1. QA 置信度不足 → 检查产品说明书 / 医药图书馆 / 商品目录（方案 A）；四库均无依据 → 拒答，不调模型
  * 2. 医疗意图 → 跳过生成，只给原文
  * 3. 生成后引用校验；模型不可用 → 按熔断状态切备用模型 → 全部失败回退原文摘录
  * 任何一环失败都不会让客服拿不到内容。
  */
-export async function generateAnswer(query: string, hits: SearchHit[]): Promise<AnswerResult> {
-  const medical = hasMedicalIntent(query) || Boolean(isReliable(hits) && hits[0].qa.isMedical);
+export async function generateAnswer(
+  query: string,
+  hits: SearchHit[],
+  extra?: ExtraKnowledgeContext,
+): Promise<AnswerResult> {
+  if (NON_BUSINESS_QUERY.test(query.trim()) && !isReliable(hits)) {
+    return {
+      mode: "rejected",
+      medical: false,
+      threshold: REJECT_THRESHOLD,
+      citations: [],
+      text: "该问题属于实时外部信息或非客服业务范围（如天气、日期等），不在企业知识库服务范围内，本次不作自动回答（0 Token）。",
+      provider: null,
+      degradedReason: null,
+    };
+  }
+
+  const reliableDocs = (extra?.docHits ?? []).filter((d) => d.score >= DOC_RELIABLE_SCORE);
+  const matchedProducts = extra?.products ?? [];
+  const medical =
+    hasMedicalIntent(query) ||
+    Boolean(isReliable(hits) && hits[0].qa.isMedical) ||
+    (!isReliable(hits) && reliableDocs.some((d) => d.docKind === "medical"));
 
   if (!isReliable(hits)) {
+    if (reliableDocs.length > 0 || matchedProducts.length > 0) {
+      return generateFromExtraKnowledge(query, reliableDocs, matchedProducts, medical);
+    }
     return {
       mode: "rejected",
       medical,
       threshold: REJECT_THRESHOLD,
       citations: [],
-      text: "未找到足够可靠的知识依据。为避免提供不准确的信息，本次不作回答。请转交专业人员确认，或将该问题反馈为知识库缺口。",
+      text: "未在标准 QA、产品说明书、商品目录或医药图书馆中找到足够可靠的知识依据。为避免提供不准确的信息，本次不作自动回答。若为非业务/实时问题请直接礼貌引导；若为医药或产品延伸问题，可点击下方「AI 通用参考草稿」或反馈为知识缺口。",
       provider: null,
       degradedReason: null,
     };
@@ -193,7 +406,7 @@ export async function generateAnswer(query: string, hits: SearchHit[]): Promise<
 
   const top = hits[0];
   if (medical) {
-    return excerptOf(top, "涉及用药、用量及长期服用的问题，请以产品说明书与医师意见为准。");
+    return { ...excerptOf(top, "涉及用药、用量及长期服用的问题，请以产品说明书与医师意见为准。"), sourceKind: "qa" };
   }
 
   const messages: ChatMessage[] = [
@@ -208,6 +421,7 @@ export async function generateAnswer(query: string, hits: SearchHit[]): Promise<
   if (result.value) {
     return {
       mode: "generated",
+      sourceKind: "qa",
       medical: false,
       threshold: REJECT_THRESHOLD,
       citations: result.value.citations,
@@ -218,8 +432,8 @@ export async function generateAnswer(query: string, hits: SearchHit[]): Promise<
   }
 
   if (result.attempts.length === 0) {
-    return excerptOf(top, "未配置生成模型，当前展示知识库原文。");
+    return { ...excerptOf(top, "未配置生成模型，当前展示知识库原文。"), sourceKind: "qa" };
   }
 
-  return excerptOf(top, `模型服务不可用（${describeAttempts(result.attempts)}），已回退为知识库原文。`);
+  return { ...excerptOf(top, `模型服务不可用（${describeAttempts(result.attempts)}），已回退为知识库原文。`), sourceKind: "qa" };
 }

@@ -61,6 +61,8 @@ export function markAllExported(): void {
     db.prepare("UPDATE outbox SET state = 'exported', exported_at = ? WHERE state = 'pending'").run(now);
     db.prepare("UPDATE qa SET sync_state = 'exported' WHERE sync_state = 'dirty'").run();
     db.prepare("UPDATE consultation SET sync_state = 'exported' WHERE sync_state = 'dirty'").run();
+    db.prepare("UPDATE product SET sync_state = 'exported' WHERE sync_state = 'dirty'").run();
+    db.prepare("UPDATE recommendation SET sync_state = 'exported' WHERE sync_state = 'dirty'").run();
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");

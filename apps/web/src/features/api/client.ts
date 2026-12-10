@@ -1,17 +1,35 @@
 import type {
   Agent,
   AiUsageSummary,
+  AnalyticsSummary,
   AnswerResult,
   Channel,
   ConsultationItem,
+  DocChunkItem,
+  DocSearchHit,
+  EvidenceLevel,
   FeedbackItem,
   FeedbackType,
   HotQuestion,
+  MedicalDocItem,
+  MedicalDocType,
   OverviewMetrics,
+  ProductDocItem,
+  ProductItem,
+  ProductStatus,
   QaItem,
   QaStatus,
+  QualityCheckItem,
+  QualityDimensionScores,
+  QualityReviewState,
+  QualityRuleConfig,
+  RecommendationItem,
+  RecommendResult,
   ResolutionStatus,
+  RiskLevel,
   SearchHit,
+  SendChannel,
+  SentStatus,
 } from "@csw/shared";
 
 const BASE = "/api";
@@ -77,6 +95,7 @@ export interface CreateQaBody {
   similar: string[];
   caution?: string | null;
   isMedical?: boolean;
+  relatedProductId?: string | null;
 }
 
 export interface CreateConsultBody {
@@ -346,12 +365,253 @@ export const api = {
   aiUsage: (limit = 20) => request<AiUsageSummary>(`/models/usage${qs({ limit })}`),
 
   search: (query: string) =>
-    request<{ query: string; hits: SearchHit[]; answer: AnswerResult }>("/ai/search", {
+    request<{
+      query: string;
+      hits: SearchHit[];
+      answer: AnswerResult;
+      relatedProducts?: ProductItem[];
+      docHits?: DocSearchHit[];
+    }>("/ai/search", {
+      method: "POST",
+      body: JSON.stringify({ query }),
+    }),
+  generalAnswer: (query: string) =>
+    request<{ query: string; answer: AnswerResult }>("/ai/general", {
       method: "POST",
       body: JSON.stringify({ query }),
     }),
   adopt: (body: { query: string; qaId: string; score: number; matchedOn: string; consultationNo?: string }) =>
     request<{ ok: boolean }>("/ai/adopt", { method: "POST", body: JSON.stringify(body) }),
+
+  listProducts: (params: { keyword?: string; category?: string; status?: string; page?: number; pageSize?: number } = {}) =>
+    request<{ items: ProductItem[]; total: number; categories: string[] }>(`/products${qs(params)}`),
+  getProduct: (id: string) =>
+    request<{ item: ProductItem; relatedQas: QaItem[] }>(`/products/${encodeURIComponent(id)}`),
+  createProduct: (body: {
+    youzanProductId: string;
+    productName: string;
+    productCategory?: string;
+    spec?: string;
+    price?: number;
+    productStatus?: ProductStatus;
+    productUrl?: string;
+    imageUrl?: string | null;
+    highlights?: string | null;
+  }) => request<{ item: ProductItem; created: boolean }>("/products", { method: "POST", body: JSON.stringify(body) }),
+  updateProduct: (
+    id: string,
+    body: {
+      productName?: string;
+      productCategory?: string;
+      spec?: string;
+      price?: number;
+      productStatus?: ProductStatus;
+      productUrl?: string;
+      imageUrl?: string | null;
+      highlights?: string | null;
+    },
+  ) =>
+    request<{ item: ProductItem }>(`/products/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  importProductsCsv: (csvText: string, strategy: "upsert" | "insert_only" = "upsert") =>
+    request<{ total: number; inserted: number; updated: number; skipped: number; errors: Array<{ row: number; message: string }> }>(
+      "/products/import",
+      { method: "POST", body: JSON.stringify({ csvText, strategy }) },
+    ),
+  productTemplateUrl: () => "/api/products/template",
+
+  listRecommendations: (params: {
+    keyword?: string;
+    consultationNo?: string;
+    agentId?: string;
+    sentStatus?: string;
+    recommendResult?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}) => request<{ items: RecommendationItem[]; total: number }>(`/recommendations${qs(params)}`),
+  generateRecommendScript: (body: { youzanProductId: string; customerQuestion?: string; useAi?: boolean }) =>
+    request<{
+      script: string;
+      mode: "template" | "ai";
+      provider: string | null;
+      degradedReason: string | null;
+      citations: Array<{ qaId: string; question: string }>;
+    }>("/recommendations/script", { method: "POST", body: JSON.stringify(body) }),
+  createRecommendation: (body: {
+    youzanProductId: string;
+    consultationNo?: string | null;
+    recommendScript?: string;
+  }) => request<{ item: RecommendationItem }>("/recommendations", { method: "POST", body: JSON.stringify(body) }),
+  recordRecommendationCopy: (no: string, target: "script" | "link") =>
+    request<{ item: RecommendationItem }>(`/recommendations/${encodeURIComponent(no)}/copy`, {
+      method: "POST",
+      body: JSON.stringify({ target }),
+    }),
+  updateRecommendation: (
+    no: string,
+    body: {
+      recommendScript?: string;
+      sentStatus?: SentStatus;
+      sendChannel?: SendChannel | null;
+      recommendResult?: RecommendResult;
+    },
+  ) =>
+    request<{ item: RecommendationItem }>(`/recommendations/${encodeURIComponent(no)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  analyticsSummary: (params: { dateFrom?: string; dateTo?: string } = {}) =>
+    request<AnalyticsSummary>(`/analytics/summary${qs(params)}`),
+  analyticsDrilldown: (params: {
+    dateFrom?: string;
+    dateTo?: string;
+    channel?: string;
+    agentId?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}) =>
+    request<{ items: ConsultationItem[]; total: number; page: number; pageSize: number }>(
+      `/analytics/drilldown${qs(params)}`,
+    ),
+  analyticsExportUrl: (params: { dateFrom?: string; dateTo?: string } = {}) => `/api/analytics/export${qs(params)}`,
+
+  listProductDocs: (params: { keyword?: string; category?: string; status?: string } = {}) =>
+    request<{ items: ProductDocItem[] }>(`/knowledge/product${qs(params)}`),
+  createProductDoc: (body: {
+    youzanProductId?: string | null;
+    productName: string;
+    productCategory?: string;
+    ingredients?: string;
+    specification?: string;
+    instructions?: string;
+    precautions?: string;
+    contraindications?: string;
+    sourceFileName?: string;
+    sourceFileBase64?: string;
+    sourceText?: string;
+    version?: string;
+  }) => request<{ item: ProductDocItem }>("/knowledge/product", { method: "POST", body: JSON.stringify(body) }),
+  updateProductDoc: (
+    no: string,
+    body: {
+      youzanProductId?: string | null;
+      productName?: string;
+      productCategory?: string;
+      ingredients?: string;
+      specification?: string;
+      instructions?: string;
+      precautions?: string;
+      contraindications?: string;
+      sourceFileName?: string;
+      sourceFileBase64?: string;
+      sourceText?: string;
+      version?: string;
+    },
+  ) =>
+    request<{ item: ProductDocItem }>(`/knowledge/product/${encodeURIComponent(no)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  reviewProductDoc: (no: string, action: "approve" | "reject" | "disable", reason?: string) =>
+    request<{ item: ProductDocItem }>(`/knowledge/product/${encodeURIComponent(no)}/review`, {
+      method: "POST",
+      body: JSON.stringify({ action, reason }),
+    }),
+  importProductDocsCsv: (csvText: string) =>
+    request<{ total: number; inserted: number; errors: Array<{ row: number; message: string }> }>(
+      "/knowledge/product/import",
+      { method: "POST", body: JSON.stringify({ csvText }) },
+    ),
+  productDocTemplateUrl: () => "/api/knowledge/product/template",
+
+  listMedicalDocs: (params: { keyword?: string; docType?: string; evidenceLevel?: string; status?: string } = {}) =>
+    request<{ items: MedicalDocItem[] }>(`/knowledge/medical${qs(params)}`),
+  getMedicalDoc: (no: string) =>
+    request<{ item: MedicalDocItem; chunks: DocChunkItem[] }>(`/knowledge/medical/${encodeURIComponent(no)}`),
+  createMedicalDoc: (body: {
+    docName: string;
+    docType: MedicalDocType;
+    evidenceLevel: EvidenceLevel;
+    version?: string;
+    rawText?: string;
+    fileName?: string;
+    fileBase64?: string;
+  }) => request<{ item: MedicalDocItem }>("/knowledge/medical", { method: "POST", body: JSON.stringify(body) }),
+  updateMedicalDoc: (
+    no: string,
+    body: {
+      docName?: string;
+      docType?: MedicalDocType;
+      evidenceLevel?: EvidenceLevel;
+      version?: string;
+      rawText?: string;
+      fileName?: string;
+      fileBase64?: string;
+    },
+  ) =>
+    request<{ item: MedicalDocItem }>(`/knowledge/medical/${encodeURIComponent(no)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  reviewMedicalDoc: (no: string, action: "approve" | "reject" | "disable", reason?: string) =>
+    request<{ item: MedicalDocItem; chunks: DocChunkItem[] }>(
+      `/knowledge/medical/${encodeURIComponent(no)}/review`,
+      { method: "POST", body: JSON.stringify({ action, reason }) },
+    ),
+  searchDocs: (params: { q: string; kind?: "product" | "medical" | "all"; docType?: string; limit?: number }) =>
+    request<{ query: string; items: DocSearchHit[] }>(`/knowledge/search${qs(params)}`),
+
+  listQualityChecks: (params: {
+    riskLevel?: string;
+    reviewState?: string;
+    agentId?: string;
+    keyword?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}) =>
+    request<{
+      items: QualityCheckItem[];
+      total: number;
+      stats: { total: number; high: number; attention: number; normal: number; unreviewedHigh: number };
+    }>(`/quality${qs(params)}`),
+  getQualityRules: () => request<{ rules: QualityRuleConfig }>("/quality/rules"),
+  saveQualityRules: (patch: Partial<Omit<QualityRuleConfig, "updatedAt">>) =>
+    request<{ rules: QualityRuleConfig }>("/quality/rules", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  runQualitySampling: (body: { sampleSize?: number; consultationNos?: string[]; useAi?: boolean }) =>
+    request<{ count: number; items: QualityCheckItem[] }>("/quality/sample", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  previewQuality: (body: { question: string; answer: string; useAi?: boolean }) =>
+    request<{
+      mode: "rule" | "ai";
+      provider: string | null;
+      scores: QualityDimensionScores;
+      totalScore: number;
+      riskLevel: RiskLevel;
+      issues: string[];
+      suggestion: string;
+    }>("/quality/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  reviewQualityCheck: (
+    id: number,
+    body: { reviewState: Exclude<QualityReviewState, "unreviewed">; reviewNote?: string },
+  ) =>
+    request<{ item: QualityCheckItem }>(`/quality/${id}/review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 export type { QaStatus };

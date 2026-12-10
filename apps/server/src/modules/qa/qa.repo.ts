@@ -12,6 +12,7 @@ interface QaRow {
   status: QaStatus;
   caution: string | null;
   is_medical: number;
+  related_product_id: string | null;
   used_count: number;
   created_at: string;
   updated_at: string;
@@ -37,6 +38,7 @@ function toQa(row: QaRow): QaItem {
     status: row.status,
     caution: row.caution,
     isMedical: row.is_medical === 1,
+    relatedProductId: row.related_product_id ?? null,
     usedCount: row.used_count,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -86,6 +88,7 @@ export interface CreateQaInput {
   similar: string[];
   caution?: string | null;
   isMedical?: boolean;
+  relatedProductId?: string | null;
   createdBy: string;
 }
 
@@ -94,8 +97,8 @@ export function createQa(input: CreateQaInput): QaItem {
     const newId = nextBizNo("qa");
     const now = nowText();
     db.prepare(
-      `INSERT INTO qa (id, question, similar, answer, category, status, caution, is_medical, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)`,
+      `INSERT INTO qa (id, question, similar, answer, category, status, caution, is_medical, related_product_id, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`,
     ).run(
       newId,
       input.question,
@@ -104,6 +107,7 @@ export function createQa(input: CreateQaInput): QaItem {
       input.category,
       input.caution ?? null,
       input.isMedical ? 1 : 0,
+      input.relatedProductId?.trim() || null,
       input.createdBy,
       now,
       now,
@@ -122,6 +126,7 @@ export interface UpdateQaInput {
   similar?: string[];
   caution?: string | null;
   isMedical?: boolean;
+  relatedProductId?: string | null;
 }
 
 /** 关键字段（答案、适用范围）变更后必须重新审核，不允许直接覆盖已发布内容 */
@@ -134,7 +139,7 @@ export function updateQa(id: string, input: UpdateQaInput): QaItem | null {
 
   withTransaction((): void => {
     db.prepare(
-      `UPDATE qa SET question = ?, similar = ?, answer = ?, category = ?, caution = ?, is_medical = ?, status = ?, updated_at = ?, sync_state = 'dirty'
+      `UPDATE qa SET question = ?, similar = ?, answer = ?, category = ?, caution = ?, is_medical = ?, related_product_id = ?, status = ?, updated_at = ?, sync_state = 'dirty'
        WHERE id = ?`,
     ).run(
       input.question ?? existing.question,
@@ -143,6 +148,7 @@ export function updateQa(id: string, input: UpdateQaInput): QaItem | null {
       input.category ?? existing.category,
       input.caution !== undefined ? input.caution : existing.caution,
       (input.isMedical ?? existing.isMedical) ? 1 : 0,
+      input.relatedProductId !== undefined ? input.relatedProductId?.trim() || null : existing.relatedProductId ?? null,
       shouldReviewAgain ? "pending" : existing.status,
       nowText(),
       id,
