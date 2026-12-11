@@ -10,18 +10,26 @@ import {
   List,
   Modal,
   Row,
+  Segmented,
   Select,
   Space,
+  Switch,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import {
+  CheckCircleOutlined,
   CopyOutlined,
-  FileSearchOutlined,
+  LinkOutlined,
   PlusCircleOutlined,
+  ReloadOutlined,
   RobotOutlined,
+  SafetyCertificateOutlined,
   SaveOutlined,
   SendOutlined,
+  ShoppingOutlined,
+  ThunderboltOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -37,9 +45,8 @@ import {
   type SearchHit,
 } from "@csw/shared";
 import { api, ApiError } from "@/features/api/client";
-import { hotQuestions, recentSearches } from "@/mock/data";
+import { hotQuestions } from "@/mock/data";
 
-/** 「答案有问题」的三种反馈，与后端 FEEDBACK_TYPES 对齐（gap 由拒答场景单独触发） */
 const FEEDBACK_ACTIONS: Array<{ type: FeedbackType; label: string }> = [
   { type: "inaccurate", label: "不准确" },
   { type: "outdated", label: "已过期" },
@@ -47,13 +54,13 @@ const FEEDBACK_ACTIONS: Array<{ type: FeedbackType; label: string }> = [
 ];
 
 const MODE_META: Record<AnswerResult["mode"], { label: string; color: string; tip: string }> = {
-  generated: { label: "AI 生成", color: "green", tip: "基于内部知识库组织表达，非原文照搬，请核对后发送" },
-  excerpt: { label: "原文摘录", color: "gold", tip: "医疗相关或模型降级：仅展示内部资料原文，未作改写与推断" },
-  rejected: { label: "库内暂无依据", color: "default", tip: "四库（QA/说明书/商品/医药书库）均未命中，已拦截自动生成（0 Token）" },
+  generated: { label: "AI 金牌回复", color: "green", tip: "基于内部知识库组织自然客服口吻，请核对后发送" },
+  excerpt: { label: "原文摘录", color: "gold", tip: "展示已审核资料原文，未作改写与推断" },
+  rejected: { label: "库内暂无依据", color: "default", tip: "四库均未命中，已拦截自动生成（0 Token）" },
   general_ai: {
     label: "AI 通用参考",
     color: "purple",
-    tip: "由 DeepSeek 基于通用常识生成，无企业内部知识库依据，仅供客服参考，严禁直接承诺疗效",
+    tip: "基于通用常识生成，无企业内部知识库依据，仅供客服参考，严禁直接承诺疗效",
   },
 };
 
@@ -61,8 +68,68 @@ const MATCHED_LABEL: Record<SearchHit["matchedOn"], string> = {
   question: "命中标准问题",
   similar: "命中相似问法",
   answer: "命中答案正文",
-  vector: "语义匹配",
+  vector: "语义向量匹配",
 };
+
+interface CrowdTag {
+  key: string;
+  label: string;
+  queryHint: string;
+  caution: string;
+  isHardMedical?: boolean;
+}
+
+const CROWD_TAGS: CrowdTag[] = [
+  {
+    key: "pregnant",
+    label: "孕妇/哺乳期",
+    queryHint: "孕妇 哺乳期",
+    caution: "孕妇、乳母多属保健品不适宜人群，严禁私自推荐服用，请以说明书为准并建议咨询产科医师。",
+    isHardMedical: true,
+  },
+  {
+    key: "diabetes",
+    label: "糖尿病/控糖",
+    queryHint: "糖尿病 控糖 无糖",
+    caution: "控糖人群需核对配料表是否含糖，严禁承诺降糖功效或建议停药。",
+    isHardMedical: true,
+  },
+  {
+    key: "child",
+    label: "少年儿童",
+    queryHint: "儿童 未成年",
+    caution: "少年儿童多属保健食品不适宜人群，请先核对产品说明书适宜人群标注。",
+    isHardMedical: true,
+  },
+  {
+    key: "elder",
+    label: "老年人/慢病",
+    queryHint: "老年人 高血压 慢病",
+    caution: "老年客户常伴随慢病服药，请提醒与常规药物间隔服用并遵医嘱。",
+    isHardMedical: true,
+  },
+  {
+    key: "gift",
+    label: "送礼场景",
+    queryHint: "礼盒 送礼",
+    caution: "送礼场景可重点了解收礼人年龄与忌口，优先推荐礼盒装与高适配规格。",
+  },
+];
+
+const QUICK_SNIPPETS: Array<{ label: string; text: string }> = [
+  { label: "/水温", text: "您好，建议用 60℃ 左右温开水冲泡，搅拌均匀后饮用，饭前饭后均可，以产品说明书为准。" },
+  { label: "/退换", text: "您好，未拆封且保持外包装与赠品完整支持 7 天无理由退换；如已拆封或有质量问题请拍图发我优先处理。" },
+  { label: "/发货", text: "您好，现货订单一般 24–48 小时内发出（节假日顺延），发出后可在订单页查看实时物流单号。" },
+  { label: "/蓝帽", text: "您好，森山核心铁皮枫斗系列为国家批准的「蓝帽」保健食品，保健食品不能代替药物治疗疾病。" },
+];
+
+interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+  time: string;
+}
+
+const DEFAULT_CHANNEL_KEY = "csw_ask_channel_v1";
 
 export default function AskPage() {
   const { message } = App.useApp();
@@ -73,29 +140,73 @@ export default function AskPage() {
   const [searched, setSearched] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
+  const [draftAnswer, setDraftAnswer] = useState("");
   const [relatedProducts, setRelatedProducts] = useState<ProductItem[]>([]);
   const [docHits, setDocHits] = useState<DocSearchHit[]>([]);
   const autoRan = useRef(false);
 
+  // 多轮会话上下文 + 人群禁忌标记
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [carryContext, setCarryContext] = useState(true);
+  const [selectedCrowds, setSelectedCrowds] = useState<string[]>([]);
+
+  // 语气改写
+  const [rewritingTone, setRewritingTone] = useState<"friendly" | "concise" | "professional" | null>(null);
+
+  // 渠道记忆与咨询保存
+  const [channel, setChannel] = useState<Channel>(() => {
+    try {
+      const saved = localStorage.getItem(DEFAULT_CHANNEL_KEY) as Channel | null;
+      return saved && saved in CHANNEL_LABEL ? saved : "wecom";
+    } catch {
+      return "wecom";
+    }
+  });
   const [saveOpen, setSaveOpen] = useState(false);
-  const [channel, setChannel] = useState<Channel>("wecom");
   const [customerLabel, setCustomerLabel] = useState("");
   const [saving, setSaving] = useState(false);
-  /** 反馈提交中的类型，用于按钮 loading；null 表示空闲 */
+  const [quickLogging, setQuickLogging] = useState(false);
+  const [lastLoggedNo, setLastLoggedNo] = useState<string | null>(null);
+
+  // 反馈、按需通用参考、沉淀新 QA
   const [feedbackSending, setFeedbackSending] = useState<FeedbackType | null>(null);
-  /** 方案 B：按需手动调用 AI 通用参考草稿 */
   const [generalLoading, setGeneralLoading] = useState(false);
-  /** 一键将通用参考沉淀为待审 QA */
   const [saveQaOpen, setSaveQaOpen] = useState(false);
   const [saveQaCategory, setSaveQaCategory] = useState<string>("医药科普");
   const [saveQaAnswer, setSaveQaAnswer] = useState("");
   const [savingQa, setSavingQa] = useState(false);
 
-  /**
-   * G11 答案反馈。三种「答案有问题」+ 一种「知识缺口」，
-   * 全部落进 answer_feedback 表，由管理人员在待办里处理。
-   * 409 表示同一问题已在待办中——这是正常业务态，按提示处理即可，不当报错。
-   */
+  // 右侧内嵌商品推荐话术生成状态
+  const [prodScriptLoadingId, setProdScriptLoadingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DEFAULT_CHANNEL_KEY, channel);
+    } catch {
+      // ignore
+    }
+  }, [channel]);
+
+  const activeCrowdObjs = CROWD_TAGS.filter((t) => selectedCrowds.includes(t.key));
+  const hasHardCrowd = activeCrowdObjs.some((t) => t.isHardMedical);
+
+  const toggleCrowd = (key: string) => {
+    setSelectedCrowds((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const buildEffectiveQuery = (raw: string): string => {
+    const parts: string[] = [];
+    if (activeCrowdObjs.length > 0) {
+      parts.push(activeCrowdObjs.map((t) => t.queryHint).join(" "));
+    }
+    const lastUserTurn = [...turns].reverse().find((t) => t.role === "user");
+    if (carryContext && lastUserTurn && raw.length <= 18 && lastUserTurn.content !== raw) {
+      parts.push(lastUserTurn.content.slice(0, 28));
+    }
+    parts.push(raw.trim());
+    return parts.join(" ").trim();
+  };
+
   const submitFeedback = async (type: FeedbackType) => {
     if (!answer) return;
     setFeedbackSending(type);
@@ -103,7 +214,7 @@ export default function AskPage() {
       await api.createFeedback({
         type,
         queryText: query.trim(),
-        answerText: answer.text.slice(0, 2000),
+        answerText: (draftAnswer || answer.text).slice(0, 2000),
         answerMode: answer.mode,
         qaId: hits[0]?.qa.id ?? null,
       });
@@ -136,22 +247,42 @@ export default function AskPage() {
   const runSearch = async (raw?: string) => {
     const q = (raw ?? query).trim();
     if (!q) {
-      message.warning("请先粘贴客户问题");
+      message.warning("请先粘贴或输入客户问题");
       return;
     }
-    if (raw) setQuery(raw);
+    if (raw !== undefined) setQuery(raw);
+    const effectiveQ = buildEffectiveQuery(q);
+    const historyPayload = carryContext
+      ? turns.slice(-4).map((t) => ({ role: t.role, content: t.content }))
+      : undefined;
+
     setLoading(true);
     setSearched(true);
+    setLastLoggedNo(null);
     try {
-      const res = await api.search(q);
+      const res = await api.search(effectiveQ, { history: historyPayload, naturalMedical: true });
       setHits(res.hits);
       setAnswer(res.answer);
+      setDraftAnswer(res.answer.text);
       setRelatedProducts(res.relatedProducts ?? []);
       setDocHits(res.docHits ?? []);
+
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      setTurns((prev) =>
+        [
+          ...prev,
+          { role: "user" as const, content: q, time },
+          ...(res.answer.mode !== "rejected"
+            ? [{ role: "assistant" as const, content: res.answer.text.slice(0, 260), time }]
+            : []),
+        ].slice(-10),
+      );
     } catch (err) {
       message.error(err instanceof Error ? err.message : "检索失败");
       setHits([]);
       setAnswer(null);
+      setDraftAnswer("");
       setRelatedProducts([]);
       setDocHits([]);
     } finally {
@@ -168,13 +299,35 @@ export default function AskPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  const handleRewrite = async (tone: "friendly" | "concise" | "professional") => {
+    const base = draftAnswer.trim();
+    if (!base) return;
+    setRewritingTone(tone);
+    try {
+      const res = await api.rewriteAnswer({ text: base, tone, medical: answer?.medical ?? false });
+      if (res.degradedReason) {
+        message.warning(`改写未生效：${res.degradedReason}`);
+      } else {
+        setDraftAnswer(res.text);
+        message.success(
+          tone === "friendly" ? "已润色为更亲切口吻" : tone === "concise" ? "已精简为微信易读版" : "已改写为专业条理版",
+        );
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "语气改写失败");
+    } finally {
+      setRewritingTone(null);
+    }
+  };
+
   const runGeneralAnswer = async () => {
     const q = query.trim();
     if (!q) return;
     setGeneralLoading(true);
     try {
-      const res = await api.generalAnswer(q);
+      const res = await api.generalAnswer(buildEffectiveQuery(q));
       setAnswer(res.answer);
+      setDraftAnswer(res.answer.text);
     } catch (err) {
       message.error(err instanceof Error ? err.message : "AI 通用参考生成失败");
     } finally {
@@ -182,10 +335,75 @@ export default function AskPage() {
     }
   };
 
+  /** 一键复制回复 + 自动记入已解决咨询（免弹窗，打通问答 ↔ 咨询记录） */
+  const handleQuickCopyAndLog = async () => {
+    const text = draftAnswer.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      message.warning("浏览器阻止了剪贴板访问，请手动复制");
+      return;
+    }
+
+    const topHit = hits[0];
+    if (topHit) {
+      void api
+        .adopt({ query: query.trim(), qaId: topHit.qa.id, score: topHit.score, matchedOn: topHit.matchedOn })
+        .catch(() => {});
+    }
+
+    setQuickLogging(true);
+    try {
+      const created = await api.createConsultation({
+        question: query.trim(),
+        channel,
+        matchedQaIds: hits.slice(0, 3).map((h) => h.qa.id),
+        adoptedAnswer: text,
+      });
+      await api.updateConsultation(created.no, { resolutionStatus: "resolved" }).catch(() => {});
+      setLastLoggedNo(created.no);
+      message.success(`已复制并自动记入咨询 ${created.no}（${CHANNEL_LABEL[channel]}）`);
+    } catch (err) {
+      message.warning(`话术已复制，但自动记咨询失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setQuickLogging(false);
+    }
+  };
+
+  /** 内嵌商品推荐：一键把商品推荐话术+原链接拼入当前回复并落推荐记录（打通问答 ↔ 商品推荐） */
+  const handleAttachProductRecommendation = async (product: ProductItem) => {
+    setProdScriptLoadingId(product.youzanProductId);
+    try {
+      const scriptRes = await api.generateRecommendScript({
+        youzanProductId: product.youzanProductId,
+        customerQuestion: query.trim() || undefined,
+        useAi: false,
+      });
+      await api.createRecommendation({
+        youzanProductId: product.youzanProductId,
+        consultationNo: lastLoggedNo ?? undefined,
+        recommendScript: scriptRes.script,
+      });
+      const snippet = [
+        scriptRes.script,
+        product.productUrl ? `官方商品链接：${product.productUrl}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      setDraftAnswer((prev) => (prev.trim() ? `${prev.trim()}\n\n${snippet}` : snippet));
+      message.success(`已将「${product.productName}」推荐话术与链接拼入左侧回复，并记入推荐记录`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "生成商品推荐话术失败");
+    } finally {
+      setProdScriptLoadingId(null);
+    }
+  };
+
   const openSaveQa = () => {
     if (!answer) return;
     setSaveQaCategory(answer.medical ? "医药科普" : CATEGORIES[0]);
-    setSaveQaAnswer(answer.text);
+    setSaveQaAnswer(draftAnswer || answer.text);
     setSaveQaOpen(true);
   };
 
@@ -221,8 +439,9 @@ export default function AskPage() {
         channel,
         customerLabel: customerLabel.trim() || null,
         matchedQaIds: hits.slice(0, 3).map((h) => h.qa.id),
-        adoptedAnswer: answer.mode === "rejected" ? null : answer.text,
+        adoptedAnswer: answer.mode === "rejected" ? null : draftAnswer || answer.text,
       });
+      setLastLoggedNo(created.no);
       message.success(`已保存为咨询记录 ${created.no}`);
       setSaveOpen(false);
       setCustomerLabel("");
@@ -233,48 +452,143 @@ export default function AskPage() {
     }
   };
 
+  const startNewSession = () => {
+    setTurns([]);
+    setSelectedCrowds([]);
+    setQuery("");
+    setHits([]);
+    setAnswer(null);
+    setDraftAnswer("");
+    setRelatedProducts([]);
+    setDocHits([]);
+    setSearched(false);
+    setLastLoggedNo(null);
+    message.info("已开启新客户会话");
+  };
+
   return (
     <Row gutter={16} align="top">
+      {/* 左栏：会话流 + 快发短语 + 常用问题 */}
       <Col span={5}>
-        <Card size="small" title="最近搜索" style={{ marginBottom: 16 }} styles={{ body: { padding: "8px 8px" } }}>
-          <List
-            size="small"
-            split={false}
-            dataSource={recentSearches}
-            renderItem={(item) => (
-              <List.Item style={{ padding: "4px 8px", cursor: "pointer", borderRadius: 4 }} onClick={() => setQuery(item)}>
-                <Space size={8}>
-                  <FileSearchOutlined style={{ color: "#8b95a5" }} />
-                  <span style={{ fontSize: 13 }}>{item}</span>
-                </Space>
-              </List.Item>
-            )}
-          />
+        <Card
+          size="small"
+          title="本轮客户会话"
+          extra={
+            turns.length > 0 && (
+              <Button size="small" type="link" style={{ padding: 0, fontSize: 12 }} icon={<ReloadOutlined />} onClick={startNewSession}>
+                新会话
+              </Button>
+            )
+          }
+          style={{ marginBottom: 14 }}
+          styles={{ body: { padding: "8px 10px" } }}
+        >
+          {turns.length === 0 ? (
+            <div style={{ fontSize: 12, color: "var(--color-stone)", padding: "8px 2px", lineHeight: 1.6 }}>
+              支持多轮连续追问：先问客户情况，再追问具体吃法或商品，AI 自动衔接上下文。
+            </div>
+          ) : (
+            <List
+              size="small"
+              split={false}
+              dataSource={turns.filter((t) => t.role === "user").reverse()}
+              renderItem={(item) => (
+                <List.Item
+                  style={{ padding: "5px 6px", cursor: "pointer", borderRadius: 6, background: "var(--color-surface)", marginBottom: 4 }}
+                  onClick={() => setQuery(item.content)}
+                >
+                  <div style={{ width: "100%" }}>
+                    <Typography.Text ellipsis style={{ fontSize: 12.5, display: "block", color: "var(--color-ink)" }}>
+                      {item.content}
+                    </Typography.Text>
+                    <span style={{ fontSize: 11, color: "var(--color-stone)" }}>{item.time}</span>
+                  </div>
+                </List.Item>
+              )}
+            />
+          )}
         </Card>
 
-        <Card size="small" title="常用问题" style={{ marginBottom: 16 }}>
+        <Card size="small" title="斜杠快发（0 Token）" style={{ marginBottom: 14 }}>
+          <Space size={[6, 8]} wrap>
+            {QUICK_SNIPPETS.map((sp) => (
+              <Tooltip key={sp.label} title={sp.text}>
+                <Tag
+                  style={{ cursor: "pointer", marginInlineEnd: 0, fontFamily: "var(--font-code-md)" }}
+                  onClick={() => void copyText(sp.text, `快捷短语 ${sp.label}`)}
+                >
+                  <ThunderboltOutlined style={{ marginRight: 3, color: "var(--color-brand-green-dark)" }} />
+                  {sp.label}
+                </Tag>
+              </Tooltip>
+            ))}
+          </Space>
+        </Card>
+
+        <Card size="small" title="常用问题">
           <Space size={[6, 8]} wrap>
             {hotQuestions.map((q) => (
-              <Tag key={q} style={{ cursor: "pointer", marginInlineEnd: 0 }} onClick={() => setQuery(q)}>
+              <Tag key={q} style={{ cursor: "pointer", marginInlineEnd: 0 }} onClick={() => void runSearch(q)}>
                 {q}
               </Tag>
             ))}
           </Space>
         </Card>
-
-        <Card size="small" title="知识分类">
-          <Space direction="vertical" size={2} style={{ width: "100%", fontSize: 13 }}>
-            {CATEGORIES.map((c) => (
-              <div key={c} style={{ padding: "5px 8px", borderRadius: 4, color: "#3d4653", cursor: "pointer" }}>
-                {c}
-              </div>
-            ))}
-          </Space>
-        </Card>
       </Col>
 
+      {/* 中栏：人群禁忌标签 + 多轮检索 + 可编辑金牌回复 + 标准 QA */}
       <Col span={13} style={{ minWidth: 0 }}>
         <Card size="small" style={{ marginBottom: 16 }}>
+          {/* 人群/禁忌前置标记 */}
+          <div style={{ marginBottom: 10, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+            <Space size={[6, 6]} wrap>
+              <span style={{ fontSize: 12, color: "var(--color-slate)", fontWeight: 500 }}>
+                <SafetyCertificateOutlined style={{ marginRight: 4, color: "var(--color-brand-green-dark)" }} />
+                客户画像：
+              </span>
+              {CROWD_TAGS.map((tag) => {
+                const active = selectedCrowds.includes(tag.key);
+                return (
+                  <Tag
+                    key={tag.key}
+                    onClick={() => toggleCrowd(tag.key)}
+                    style={{
+                      cursor: "pointer",
+                      marginInlineEnd: 0,
+                      background: active ? (tag.isHardMedical ? "#FFF1F0" : "var(--color-surface-feature)") : "var(--color-surface-soft)",
+                      color: active ? (tag.isHardMedical ? "#CF1322" : "var(--color-brand-green-dark)") : "var(--color-slate)",
+                      borderColor: active ? (tag.isHardMedical ? "#FFA39E" : "var(--color-brand-green-dark)") : "var(--color-hairline)",
+                      fontWeight: active ? 600 : 400,
+                    }}
+                  >
+                    {tag.label}
+                  </Tag>
+                );
+              })}
+            </Space>
+            <Space size={6}>
+              <Switch size="small" checked={carryContext} onChange={setCarryContext} />
+              <span style={{ fontSize: 12, color: "var(--color-stone)" }}>多轮续接</span>
+            </Space>
+          </div>
+
+          {activeCrowdObjs.length > 0 && (
+            <div
+              style={{
+                marginBottom: 10,
+                padding: "7px 11px",
+                borderRadius: 6,
+                background: hasHardCrowd ? "#FFF2F0" : "var(--color-semantic-warning-bg)",
+                border: `1px solid ${hasHardCrowd ? "#FFCCC7" : "#F0D590"}`,
+                fontSize: 12,
+                color: hasHardCrowd ? "#A8071A" : "var(--color-semantic-warning-text)",
+              }}
+            >
+              <WarningOutlined style={{ marginRight: 6 }} />
+              {activeCrowdObjs.map((t) => t.caution).join(" ")}
+            </div>
+          )}
+
           <Input.TextArea
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -284,27 +598,28 @@ export default function AskPage() {
                 void runSearch();
               }
             }}
-            placeholder="粘贴客户原始问题，按 Ctrl + Enter 检索"
+            placeholder="粘贴或输入客户原始问题，按 Ctrl + Enter 检索（支持连续追问，自动联动 QA / 说明书 / 商品 / 医药书库）"
             autoSize={{ minRows: 2, maxRows: 5 }}
             style={{ fontSize: 14 }}
           />
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
-            <span style={{ fontSize: 12, color: "#8b95a5" }}>
-              优先匹配已发布 QA，自动联动产品说明书、商品目录与医药图书馆（四库无依据时拒答，0 Token）
-            </span>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, flexWrap: "wrap", gap: 8 }}>
+            <Space size={8}>
+              <span style={{ fontSize: 12, color: "var(--color-stone)" }}>默认渠道：</span>
+              <Segmented
+                size="small"
+                value={channel}
+                onChange={(v) => setChannel(v as Channel)}
+                options={[
+                  { value: "wecom", label: "企微" },
+                  { value: "wechat", label: "微信" },
+                  { value: "phone", label: "电话" },
+                ]}
+              />
+            </Space>
             <Space>
-              <Button
-                onClick={() => {
-                  setQuery("");
-                  setHits([]);
-                  setAnswer(null);
-                  setSearched(false);
-                }}
-              >
-                清空
-              </Button>
+              <Button onClick={startNewSession}>清空重来</Button>
               <Button type="primary" icon={<SendOutlined />} loading={loading} onClick={() => void runSearch()}>
-                检索
+                智能检索
               </Button>
             </Space>
           </div>
@@ -324,38 +639,58 @@ export default function AskPage() {
               }`,
             }}
             title={
-              <Space size={8}>
+              <Space size={6} wrap>
                 <span>参考回复</span>
                 <Tag color={MODE_META[answer.mode].color} style={{ marginInlineEnd: 0 }}>
                   {MODE_META[answer.mode].label}
                 </Tag>
-                {answer.sourceKind === "knowledge" && (
-                  <Tag color="cyan" style={{ marginInlineEnd: 0 }}>
-                    四库联动（说明书/商品/书库）
+                {answer.medical && (
+                  <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                    医药合规约束
                   </Tag>
                 )}
-                {answer.provider && <span style={{ fontSize: 12, color: "#8b95a5" }}>{answer.provider}</span>}
+                {answer.sourceKind === "knowledge" && (
+                  <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                    四库联动
+                  </Tag>
+                )}
+                {hits[0] && (
+                  <Tag color="success" style={{ marginInlineEnd: 0 }}>
+                    主匹配 {Math.round(hits[0].score * 100)}%
+                  </Tag>
+                )}
+                <span style={{ fontSize: 12, color: "var(--color-stone)", fontFamily: "var(--font-code-md)" }}>
+                  {answer.provider ? answer.provider : "0 Token"}
+                </span>
               </Space>
             }
             extra={
               answer.mode !== "rejected" && (
-                <Space>
+                <Space size={6}>
                   {answer.mode === "general_ai" && (
                     <Button size="small" icon={<PlusCircleOutlined />} onClick={openSaveQa}>
                       存为待审 QA
                     </Button>
                   )}
-                  <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(answer.text, "参考回复")}>
-                    复制
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<CheckCircleOutlined />}
+                    loading={quickLogging}
+                    onClick={() => void handleQuickCopyAndLog()}
+                  >
+                    复制并记咨询
                   </Button>
-                  <Button size="small" icon={<SaveOutlined />} onClick={() => setSaveOpen(true)}>
-                    保存为咨询记录
+                  <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(draftAnswer, "参考回复")}>
+                    仅复制
                   </Button>
+                  <Tooltip title="补充客户标识后再保存咨询记录">
+                    <Button size="small" icon={<SaveOutlined />} onClick={() => setSaveOpen(true)} />
+                  </Tooltip>
                 </Space>
               )
             }
           >
-            <div style={{ fontSize: 12, color: "#8b95a5", marginBottom: 8 }}>{MODE_META[answer.mode].tip}</div>
             {answer.mode === "general_ai" && (
               <Alert
                 type="warning"
@@ -364,63 +699,123 @@ export default function AskPage() {
                 message="无内部知识库依据 · 仅供客服参考，严禁直接承诺疗效或替代正规诊疗"
               />
             )}
-            <div className="qa-answer-text">{answer.text}</div>
-            {answer.degradedReason && !answer.medical && (
-              <div style={{ fontSize: 12, color: "#8f5a00", marginTop: 8 }}>已降级：{answer.degradedReason}</div>
-            )}
-            {answer.mode === "rejected" && (
-              <div
-                style={{
-                  marginTop: 12,
-                  padding: "12px 14px",
-                  borderRadius: 8,
-                  background: "var(--color-semantic-warning-bg)",
-                  border: "1px solid #EFE0B8",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 12,
-                }}
-              >
-                <div style={{ fontSize: 12.5, color: "var(--color-semantic-warning-text)", flex: 1, minWidth: 240 }}>
-                  <WarningOutlined style={{ marginRight: 6 }} />
-                  若为医药或产品延伸问题，可按需调用 DeepSeek 生成参考草稿，或反馈为知识库缺口。
-                </div>
-                <Space size={8}>
-                  <Button
-                    size="small"
-                    type="primary"
-                    icon={<RobotOutlined />}
-                    loading={generalLoading}
-                    onClick={() => void runGeneralAnswer()}
-                  >
-                    AI 通用参考草稿
-                  </Button>
-                  <Button size="small" loading={feedbackSending === "gap"} onClick={() => void submitFeedback("gap")}>
-                    反馈缺口
-                  </Button>
-                </Space>
-              </div>
-            )}
-            {answer.mode !== "rejected" && (
-              <div style={{ marginTop: 12, borderTop: "1px solid #f0f2f5", paddingTop: 10 }}>
-                <Space size={10} wrap>
-                  <span style={{ fontSize: 12, color: "#8b95a5" }}>这条回复有问题？</span>
-                  {FEEDBACK_ACTIONS.map((f) => (
+
+            {answer.mode === "rejected" ? (
+              <>
+                <div className="qa-answer-text">{answer.text}</div>
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "12px 14px",
+                    borderRadius: 8,
+                    background: "var(--color-semantic-warning-bg)",
+                    border: "1px solid #EFE0B8",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: "var(--color-semantic-warning-text)", flex: 1, minWidth: 240 }}>
+                    <WarningOutlined style={{ marginRight: 6 }} />
+                    若为医药或产品延伸问题，可按需调用 AI 生成参考草稿，或反馈为知识库缺口。
+                  </div>
+                  <Space size={8}>
                     <Button
-                      key={f.type}
                       size="small"
-                      type="text"
-                      style={{ padding: 0, fontSize: 12 }}
-                      loading={feedbackSending === f.type}
-                      onClick={() => void submitFeedback(f.type)}
+                      type="primary"
+                      icon={<RobotOutlined />}
+                      loading={generalLoading}
+                      onClick={() => void runGeneralAnswer()}
                     >
-                      {f.label}
+                      AI 通用参考草稿
                     </Button>
-                  ))}
-                </Space>
-              </div>
+                    <Button size="small" loading={feedbackSending === "gap"} onClick={() => void submitFeedback("gap")}>
+                      反馈缺口
+                    </Button>
+                  </Space>
+                </div>
+              </>
+            ) : (
+              <>
+                <Input.TextArea
+                  value={draftAnswer}
+                  onChange={(e) => setDraftAnswer(e.target.value)}
+                  autoSize={{ minRows: 3, maxRows: 10 }}
+                  style={{
+                    fontSize: 14.5,
+                    lineHeight: 1.8,
+                    background: "var(--color-surface)",
+                    color: "var(--color-ink)",
+                    borderColor: "var(--color-hairline)",
+                  }}
+                />
+                {lastLoggedNo && (
+                  <div style={{ fontSize: 12, color: "var(--color-brand-green-dark)", marginTop: 8 }}>
+                    ✓ 已自动记入咨询记录 <strong>{lastLoggedNo}</strong>（已解决 · {CHANNEL_LABEL[channel]}）
+                  </div>
+                )}
+                {answer.degradedReason && !answer.medical && (
+                  <div style={{ fontSize: 12, color: "var(--color-semantic-warning-text)", marginTop: 6 }}>
+                    已降级：{answer.degradedReason}
+                  </div>
+                )}
+
+                {/* 一键换语气 + 反馈栏 */}
+                <div
+                  style={{
+                    marginTop: 12,
+                    borderTop: "1px solid var(--color-hairline-soft)",
+                    paddingTop: 10,
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
+                  }}
+                >
+                  <Space size={6} wrap>
+                    <span style={{ fontSize: 12, color: "var(--color-stone)" }}>一键改语气：</span>
+                    <Button
+                      size="small"
+                      loading={rewritingTone === "friendly"}
+                      onClick={() => void handleRewrite("friendly")}
+                    >
+                      更亲切
+                    </Button>
+                    <Button
+                      size="small"
+                      loading={rewritingTone === "concise"}
+                      onClick={() => void handleRewrite("concise")}
+                    >
+                      更简洁
+                    </Button>
+                    <Button
+                      size="small"
+                      loading={rewritingTone === "professional"}
+                      onClick={() => void handleRewrite("professional")}
+                    >
+                      更专业
+                    </Button>
+                  </Space>
+                  <Space size={8} wrap>
+                    <span style={{ fontSize: 12, color: "var(--color-stone)" }}>回复纠偏：</span>
+                    {FEEDBACK_ACTIONS.map((f) => (
+                      <Button
+                        key={f.type}
+                        size="small"
+                        type="text"
+                        style={{ padding: 0, fontSize: 12 }}
+                        loading={feedbackSending === f.type}
+                        onClick={() => void submitFeedback(f.type)}
+                      >
+                        {f.label}
+                      </Button>
+                    ))}
+                  </Space>
+                </div>
+              </>
             )}
           </Card>
         )}
@@ -429,25 +824,30 @@ export default function AskPage() {
           <Card
             size="small"
             title={`标准问答匹配（${hits.length}）`}
-            extra={<span style={{ fontSize: 12, color: "#8b95a5" }}>按匹配度排序，弱相关结果已过滤</span>}
+            extra={<span style={{ fontSize: 12, color: "var(--color-stone)" }}>按匹配度排序，弱相关结果已过滤</span>}
           >
             {hits.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配到已发布的 QA" />
             ) : (
               <Space direction="vertical" size={12} style={{ width: "100%" }}>
                 {hits.map((hit) => (
-                  <div key={hit.qa.id} style={{ border: "1px solid #eef0f3", borderRadius: 8, padding: 12 }}>
+                  <div key={hit.qa.id} style={{ border: "1px solid var(--color-hairline-soft)", borderRadius: 8, padding: 12 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                       <Typography.Text strong style={{ fontSize: 14 }}>
                         {hit.qa.question}
                       </Typography.Text>
                       <span
-                        style={{ fontSize: 12, color: hit.score >= 0.6 ? "#1D9E75" : "#BA7517", whiteSpace: "nowrap" }}
+                        style={{
+                          fontSize: 12,
+                          color: hit.score >= 0.6 ? "var(--color-brand-green-dark)" : "var(--color-semantic-warning-text)",
+                          whiteSpace: "nowrap",
+                          fontWeight: 600,
+                        }}
                       >
                         匹配度 {Math.round(hit.score * 100)}%
                       </span>
                     </div>
-                    <div style={{ fontSize: 13, color: "#3d4653", lineHeight: 1.7, margin: "6px 0 10px" }}>
+                    <div style={{ fontSize: 13, color: "var(--color-slate)", lineHeight: 1.7, margin: "6px 0 10px" }}>
                       {hit.qa.answer}
                     </div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -456,18 +856,22 @@ export default function AskPage() {
                         <Tag color="success" style={{ marginInlineEnd: 0 }}>
                           已发布
                         </Tag>
-                        <span style={{ fontSize: 12, color: "#8b95a5" }}>
-                          {hit.qa.id} · {MATCHED_LABEL[hit.matchedOn]} · 更新于 {hit.qa.updatedAt.slice(0, 16)} · 采用{" "}
-                          {hit.qa.usedCount} 次
+                        <span style={{ fontSize: 12, color: "var(--color-stone)" }}>
+                          {hit.qa.id} · {MATCHED_LABEL[hit.matchedOn]} · 采用 {hit.qa.usedCount} 次
                         </span>
                       </Space>
-                      <Button
-                        size="small"
-                        icon={<CopyOutlined />}
-                        onClick={() => void copyText(hit.qa.answer, "标准答案", hit)}
-                      >
-                        复制答案
-                      </Button>
+                      <Space size={6}>
+                        <Button size="small" onClick={() => setDraftAnswer(hit.qa.answer)}>
+                          填入草稿
+                        </Button>
+                        <Button
+                          size="small"
+                          icon={<CopyOutlined />}
+                          onClick={() => void copyText(hit.qa.answer, "标准答案", hit)}
+                        >
+                          复制原文
+                        </Button>
+                      </Space>
                     </div>
                   </div>
                 ))}
@@ -480,52 +884,111 @@ export default function AskPage() {
           <Card size="small">
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="粘贴客户问题后检索，将同时展示标准 QA、参考资料与 AI 参考话术"
+              description="输入或粘贴客户问题开始对话，自动串联标准 QA、说明书、商品推荐与医药图书馆"
             />
           </Card>
         )}
       </Col>
 
+      {/* 右栏：溯源资料 + 内嵌商品极速推荐 */}
       <Col span={6}>
-        <Card size="small" title="参考资料" style={{ marginBottom: 16 }}>
+        <Card
+          size="small"
+          title={
+            <Space size={6}>
+              <ShoppingOutlined style={{ color: "var(--color-brand-green-dark)" }} />
+              <span>关联商品 · 极速推荐</span>
+            </Space>
+          }
+          extra={
+            <Button
+              size="small"
+              type="link"
+              style={{ padding: 0, fontSize: 12 }}
+              onClick={() => navigate(`/products${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`)}
+            >
+              全部商品
+            </Button>
+          }
+          style={{ marginBottom: 14 }}
+        >
+          {relatedProducts.length > 0 ? (
+            <Space direction="vertical" size={10} style={{ width: "100%" }}>
+              {relatedProducts.slice(0, 4).map((p) => (
+                <div
+                  key={p.youzanProductId}
+                  style={{
+                    border: "1px solid var(--color-hairline)",
+                    borderRadius: 8,
+                    padding: 10,
+                    background: "var(--color-surface)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 6 }}>
+                    <Typography.Text strong style={{ fontSize: 13 }}>
+                      {p.productName}
+                    </Typography.Text>
+                    <Tag color={p.productStatus === "on_sale" ? "success" : "default"} style={{ marginInlineEnd: 0 }}>
+                      {PRODUCT_STATUS_LABEL[p.productStatus]}
+                    </Tag>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--color-stone)", margin: "4px 0 8px" }}>
+                    {p.spec || "标准规格"} · <span style={{ color: "var(--color-brand-green-dark)", fontWeight: 600 }}>¥{p.price}</span>
+                  </div>
+                  <Space size={6} style={{ width: "100%" }}>
+                    <Button
+                      size="small"
+                      type="primary"
+                      loading={prodScriptLoadingId === p.youzanProductId}
+                      onClick={() => void handleAttachProductRecommendation(p)}
+                      style={{ flex: 1 }}
+                    >
+                      拼入推荐话术
+                    </Button>
+                    {p.productUrl && (
+                      <Tooltip title="复制官方商品链接">
+                        <Button
+                          size="small"
+                          icon={<LinkOutlined />}
+                          onClick={() => void copyText(p.productUrl, "商品链接")}
+                        />
+                      </Tooltip>
+                    )}
+                  </Space>
+                </div>
+              ))}
+            </Space>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={searched ? "当前问题暂无直接关联商品" : "检索后自动展示可一键拼入话术的关联商品"}
+            />
+          )}
+        </Card>
+
+        <Card size="small" title="溯源资料与说明书">
           {(answer && answer.citations.length > 0) || docHits.length > 0 ? (
             <Space direction="vertical" size={12} style={{ width: "100%" }}>
               {answer?.citations.map((c, i) => (
                 <div key={c.qa.id}>
-                  <div style={{ fontSize: 12, color: "#5f6b7a", marginBottom: 4 }}>
+                  <div style={{ fontSize: 12, color: "var(--color-slate)", marginBottom: 4, fontWeight: 500 }}>
                     [{i + 1}] {c.qa.id} · {c.qa.category}
                   </div>
                   <div className="quote-block">{c.qa.answer}</div>
-                  {c.qa.isMedical && (
-                    <Tag color="gold" style={{ marginTop: 6 }}>
-                      医药资料 · 需专业确认
-                    </Tag>
-                  )}
                 </div>
               ))}
               {docHits.map((d, idx) => (
-                <div
-                  key={`${d.docNo}-${idx}`}
-                  style={{ borderTop: "1px dashed #eef0f3", paddingTop: 10 }}
-                >
-                  <div style={{ fontSize: 12, fontWeight: 500, color: "#1f2329", marginBottom: 4 }}>
+                <div key={`${d.docNo}-${idx}`} style={{ borderTop: "1px dashed var(--color-hairline)", paddingTop: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-ink)", marginBottom: 4 }}>
                     📖 {d.docName}
                   </div>
                   <Space size={4} wrap style={{ marginBottom: 4 }}>
-                    <Tag color={d.docKind === "medical" ? "geekblue" : "cyan"} style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                    <Tag color={d.docKind === "medical" ? "processing" : "cyan"} style={{ marginInlineEnd: 0, fontSize: 11 }}>
                       {d.docType}
                     </Tag>
-                    {d.evidenceLevel && (
-                      <Tag
-                        color={d.evidenceLevel.startsWith("高") ? "green" : d.evidenceLevel.startsWith("中") ? "blue" : "orange"}
-                        style={{ marginInlineEnd: 0, fontSize: 11 }}
-                      >
-                        {d.evidenceLevel.split("（")[0]}证据
-                      </Tag>
-                    )}
-                    <span style={{ fontSize: 11, color: "#8b95a5" }}>
+                    <span style={{ fontSize: 11, color: "var(--color-stone)" }}>
                       {d.sectionPath}
-                      {d.pageNo ? ` · 第${d.pageNo}页` : ""} · {d.version}
+                      {d.pageNo ? ` · 第${d.pageNo}页` : ""}
                     </span>
                   </Space>
                   <div className="quote-block" style={{ fontSize: 12 }}>
@@ -535,66 +998,13 @@ export default function AskPage() {
               ))}
             </Space>
           ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="检索后显示引用来源与说明书片段" />
-          )}
-        </Card>
-
-        <Card
-          size="small"
-          title="关联商品"
-          extra={
-            <Button
-              size="small"
-              type="link"
-              style={{ padding: 0, fontSize: 12 }}
-              onClick={() => navigate(`/products${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`)}
-            >
-              去商品库
-            </Button>
-          }
-        >
-          {relatedProducts.length > 0 ? (
-            <Space direction="vertical" size={10} style={{ width: "100%" }}>
-              {relatedProducts.map((p) => (
-                <div key={p.youzanProductId} style={{ border: "1px solid #eef0f3", borderRadius: 6, padding: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 6 }}>
-                    <Typography.Text strong style={{ fontSize: 13 }}>
-                      {p.productName}
-                    </Typography.Text>
-                    <Tag color={p.productStatus === "on_sale" ? "success" : "default"} style={{ marginInlineEnd: 0 }}>
-                      {PRODUCT_STATUS_LABEL[p.productStatus]}
-                    </Tag>
-                  </div>
-                  <div style={{ fontSize: 12, color: "#5f6b7a", margin: "4px 0 8px" }}>
-                    {p.spec || "标准规格"} · <span style={{ color: "#1f2329", fontWeight: 500 }}>¥{p.price}</span>
-                  </div>
-                  <Button
-                    size="small"
-                    type="primary"
-                    ghost
-                    block
-                    onClick={() =>
-                      navigate(
-                        `/products?productId=${encodeURIComponent(p.youzanProductId)}${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`,
-                      )
-                    }
-                  >
-                    带入商品推荐
-                  </Button>
-                </div>
-              ))}
-            </Space>
-          ) : (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={searched ? "命中 QA 暂未绑定关联商品" : "检索后自动展示命中 QA 关联商品"}
-            />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="检索后显示已审 QA 原文与说明书片段" />
           )}
         </Card>
       </Col>
 
       <Modal
-        title="保存为咨询记录"
+        title="保存为咨询记录（带客户标识）"
         open={saveOpen}
         onCancel={() => setSaveOpen(false)}
         onOk={() => void saveConsultation()}
@@ -603,7 +1013,7 @@ export default function AskPage() {
       >
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <div>
-            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 6 }}>咨询渠道</div>
+            <div style={{ fontSize: 13, color: "var(--color-slate)", marginBottom: 6 }}>咨询渠道</div>
             <Select
               value={channel}
               style={{ width: "100%" }}
@@ -612,14 +1022,12 @@ export default function AskPage() {
             />
           </div>
           <div>
-            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 6 }}>客户标识（可留空，建议脱敏）</div>
+            <div style={{ fontSize: 13, color: "var(--color-slate)", marginBottom: 6 }}>客户标识（可留空，建议脱敏）</div>
             <Input value={customerLabel} onChange={(e) => setCustomerLabel(e.target.value)} placeholder="例如：陈**" />
-          </div>
-          <div style={{ fontSize: 12, color: "#8b95a5" }}>
-            将带入客户问题、匹配到的 QA 与参考回复，保存后可在咨询记录中标记处理状态。
           </div>
         </Space>
       </Modal>
+
       <Modal
         title="沉淀为待审 QA"
         open={saveQaOpen}
@@ -630,11 +1038,11 @@ export default function AskPage() {
       >
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <div>
-            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 4 }}>标准问题</div>
+            <div style={{ fontSize: 13, color: "var(--color-slate)", marginBottom: 4 }}>标准问题</div>
             <Typography.Text strong>{query}</Typography.Text>
           </div>
           <div>
-            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 4 }}>知识分类</div>
+            <div style={{ fontSize: 13, color: "var(--color-slate)", marginBottom: 4 }}>知识分类</div>
             <Select
               value={saveQaCategory}
               style={{ width: "100%" }}
@@ -643,7 +1051,7 @@ export default function AskPage() {
             />
           </div>
           <div>
-            <div style={{ fontSize: 13, color: "#5f6b7a", marginBottom: 4 }}>标准答案（提交前请核对并删去不确定表述）</div>
+            <div style={{ fontSize: 13, color: "var(--color-slate)", marginBottom: 4 }}>标准答案（提交前请核对）</div>
             <Input.TextArea rows={6} value={saveQaAnswer} onChange={(e) => setSaveQaAnswer(e.target.value)} />
           </div>
         </Space>

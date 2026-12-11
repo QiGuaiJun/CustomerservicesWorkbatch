@@ -172,6 +172,65 @@ function describeAttempts(attempts: AttemptLog[]): string {
 export interface ExtraKnowledgeContext {
   docHits?: DocSearchHit[];
   products?: ProductItem[];
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
+  /** 为 true 时，医疗类命中也允许由本地/云端模型在严守事实底线的前提下润色成自然金牌客服口吻（失败自动回退原文摘录） */
+  naturalMedical?: boolean;
+  /** 为 true 时，四库均未命中的业务/健康延伸问题自动用默认模型生成带警示标的通用参考草稿（无需再手动点一次按钮） */
+  autoGeneralFallback?: boolean;
+}
+
+const MEDICAL_NATURAL_PROMPT = `你是森山医药健康电商的金牌资深客服。请严格依据下方「已审核知识原文」回答客户问题，做到既有温度又守红线：
+1. 必须以温和、共情、清晰易读的真人客服口吻组织回复（可适当分点），不要机械照抄“以上为原文摘录”。
+2. 严守医药安全红线：绝不编造原文之外的功效、剂量、疗程或治愈承诺；严禁建议停药或替代医院诊疗。
+3. 涉及孕妇、哺乳期、儿童、糖尿病/高血压等慢病或用药人群时，必须明确提醒以产品说明书与专业医师意见为准。
+4. 直接输出可直接发给客户的中文回复正文，不要输出 JSON 或 markdown 标题。`;
+
+const REWRITE_TONE_PROMPTS: Record<"friendly" | "concise" | "professional", string> = {
+  friendly: "把下面这段客服回复改写得更亲切、温暖、有同理心，像熟悉的金牌客服在微信里耐心解答；不得增加原文没有的功效承诺或剂量，医药提醒必须保留。",
+  concise: "把下面这段客服回复精简得更干练、重点突出、适合手机微信一屏看完（控制在 2–4 句）；不得删掉核心禁忌或遵医嘱提醒。",
+  professional: "把下面这段客服回复改写得更专业、条理清晰、客观严谨（可分点说明），增强客户信任感；不得编造原文没有的医学结论。",
+};
+
+export async function rewriteAnswerTone(
+  text: string,
+  tone: "friendly" | "concise" | "professional",
+  medical: boolean,
+): Promise<{ text: string; provider: string | null; degradedReason: string | null }> {
+  const messages: ChatMessage[] = [
+    {
+      role: "system",
+      content: `${REWRITE_TONE_PROMPTS[tone]}${medical ? " 本条涉及医药/特殊人群，务必保留不适宜人群与遵医嘱提示。" : ""} 只输出改写后的回复正文。`,
+    },
+    { role: "user", content: text.trim() },
+  ];
+
+  const result = await withFailover(
+    "generate",
+    async (resolved) => {
+      try {
+        const res = await resolved.provider.chat(messages, { temperature: 0.3 });
+        const out = res.content.trim();
+        if (!out) return { ok: false as const, error: "模型返回空内容", transport: false };
+        return { ok: true as const, value: { text: out, provider: resolved.model, usage: res.usage } };
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: err instanceof Error ? err.message : "模型调用失败",
+          transport: true,
+        };
+      }
+    },
+    { usageOf: (v) => v.usage },
+  );
+
+  if (result.value) {
+    return { text: result.value.text, provider: result.value.provider, degradedReason: null };
+  }
+  return {
+    text,
+    provider: null,
+    degradedReason: result.attempts.length === 0 ? "未配置生成模型" : describeAttempts(result.attempts),
+  };
 }
 
 const DOC_RELIABLE_SCORE = 0.5;
@@ -236,8 +295,10 @@ async function generateFromExtraKnowledge(
   docHits: DocSearchHit[],
   products: ProductItem[],
   medical: boolean,
+  naturalMedical = false,
+  history: ChatMessage[] = [],
 ): Promise<AnswerResult> {
-  if (medical) {
+  if (medical && !naturalMedical) {
     return buildExtraExcerpt(
       docHits,
       products,
@@ -258,7 +319,8 @@ async function generateFromExtraKnowledge(
   });
 
   const messages: ChatMessage[] = [
-    { role: "system", content: EXTRA_KNOWLEDGE_PROMPT },
+    { role: "system", content: medical ? MEDICAL_NATURAL_PROMPT : EXTRA_KNOWLEDGE_PROMPT },
+    ...history,
     { role: "user", content: `客户问题：${query}\n\n内部参考资料：\n${fragments.join("\n\n")}` },
   ];
 
@@ -266,7 +328,7 @@ async function generateFromExtraKnowledge(
     "generate",
     async (resolved) => {
       try {
-        const res = await resolved.provider.chat(messages, { temperature: 0.2 });
+        const res = await resolved.provider.chat(messages, { temperature: 0.25 });
         const text = res.content.trim();
         if (!text) return { ok: false as const, error: "模型返回空内容", transport: false };
         return { ok: true as const, value: { text, provider: resolved.model, usage: res.usage } };
@@ -285,7 +347,7 @@ async function generateFromExtraKnowledge(
     return {
       mode: "generated",
       sourceKind: "knowledge",
-      medical: false,
+      medical,
       threshold: REJECT_THRESHOLD,
       citations: [],
       text: result.value.text,
@@ -298,16 +360,20 @@ async function generateFromExtraKnowledge(
     result.attempts.length === 0
       ? "未配置生成模型，当前展示内部资料原文。"
       : `模型服务不可用（${describeAttempts(result.attempts)}），已回退为内部资料原文。`;
-  return buildExtraExcerpt(docHits, products, false, reason);
+  return buildExtraExcerpt(docHits, products, medical, reason);
 }
 
 /**
- * 方案 B：按需手动调用 AI 通用参考草稿（仅在客服主动点击按钮时触发，不自动消耗额度）。
+ * 通用参考草稿：库外医药/养生/电商延伸问题由模型给出谨慎参考（醒目标注无内部库依据，支持一键存待审 QA）。
  */
-export async function generateGeneralAnswer(query: string): Promise<AnswerResult> {
+export async function generateGeneralAnswer(
+  query: string,
+  history: ChatMessage[] = [],
+): Promise<AnswerResult> {
   const medical = hasMedicalIntent(query);
   const messages: ChatMessage[] = [
     { role: "system", content: GENERAL_AI_SYSTEM_PROMPT },
+    ...history,
     { role: "user", content: `客户问题：${query.trim()}` },
   ];
 
@@ -376,11 +442,15 @@ export async function generateAnswer(
       medical: false,
       threshold: REJECT_THRESHOLD,
       citations: [],
-      text: "该问题属于实时外部信息或非客服业务范围（如天气、日期等），不在企业知识库服务范围内，本次不作自动回答（0 Token）。",
+      text: "该问题属于实时外部信息或非客服业务范围（如天气、日期等），系统不作编造。\n\n【可直接复制的礼貌引导话术】\n您好，实时天气或外部信息这边暂时查不到呢～不过如果您想了解森山铁皮枫斗、日常养生搭配或订单售后问题，随时告诉我，我很乐意为您解答！",
       provider: null,
       degradedReason: null,
     };
   }
+
+  const historyMsgs: ChatMessage[] = (extra?.history ?? [])
+    .slice(-4)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 300) }));
 
   const reliableDocs = (extra?.docHits ?? []).filter((d) => d.score >= DOC_RELIABLE_SCORE);
   const matchedProducts = extra?.products ?? [];
@@ -391,7 +461,18 @@ export async function generateAnswer(
 
   if (!isReliable(hits)) {
     if (reliableDocs.length > 0 || matchedProducts.length > 0) {
-      return generateFromExtraKnowledge(query, reliableDocs, matchedProducts, medical);
+      return generateFromExtraKnowledge(
+        query,
+        reliableDocs,
+        matchedProducts,
+        medical,
+        extra?.naturalMedical ?? false,
+        historyMsgs,
+      );
+    }
+    if (extra?.autoGeneralFallback) {
+      const gen = await generateGeneralAnswer(query, historyMsgs);
+      if (gen.mode === "general_ai") return gen;
     }
     return {
       mode: "rejected",
@@ -405,12 +486,55 @@ export async function generateAnswer(
   }
 
   const top = hits[0];
+
   if (medical) {
+    if (extra?.naturalMedical) {
+      const sourceText = hits
+        .slice(0, 3)
+        .map((h, i) => `[已审QA ${i + 1}] ${h.qa.question}\n${h.qa.answer}${h.qa.caution ? `\n注意事项：${h.qa.caution}` : ""}`)
+        .join("\n\n");
+      const medMessages: ChatMessage[] = [
+        { role: "system", content: MEDICAL_NATURAL_PROMPT },
+        ...historyMsgs,
+        { role: "user", content: `客户当前问题：${query}\n\n已审核知识原文：\n${sourceText}` },
+      ];
+      const medRes = await withFailover(
+        "generate",
+        async (resolved) => {
+          try {
+            const res = await resolved.provider.chat(medMessages, { temperature: 0.25 });
+            const out = res.content.trim();
+            if (!out) return { ok: false as const, error: "模型返回空内容", transport: false };
+            return { ok: true as const, value: { text: out, provider: resolved.model, usage: res.usage } };
+          } catch (err) {
+            return {
+              ok: false as const,
+              error: err instanceof Error ? err.message : "模型调用失败",
+              transport: true,
+            };
+          }
+        },
+        { usageOf: (v) => v.usage },
+      );
+      if (medRes.value) {
+        return {
+          mode: "generated",
+          sourceKind: "qa",
+          medical: true,
+          threshold: REJECT_THRESHOLD,
+          citations: hits.slice(0, 2),
+          text: medRes.value.text,
+          provider: medRes.value.provider,
+          degradedReason: null,
+        };
+      }
+    }
     return { ...excerptOf(top, "涉及用药、用量及长期服用的问题，请以产品说明书与医师意见为准。"), sourceKind: "qa" };
   }
 
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
+    ...historyMsgs,
     { role: "user", content: buildUserPrompt(query, hits) },
   ];
 

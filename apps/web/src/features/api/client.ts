@@ -252,6 +252,15 @@ export interface PublicBookCandidate {
   source: "公版简体中医典籍（701部）" | "Europe PMC 开放医学文献" | "Project Gutenberg";
 }
 
+export interface AgentAdminItem {
+  id: string;
+  username: string;
+  name: string;
+  role: "agent" | "manager";
+  status: "active" | "disabled";
+  createdAt: string;
+}
+
 export const api = {
   me: () => request<{ agent: Agent; roleLabel: string }>("/auth/me"),
   login: (username: string, password: string) =>
@@ -260,6 +269,19 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  listAgents: () => request<{ items: AgentAdminItem[] }>("/auth/agents"),
+  createAgent: (body: { id: string; name: string; role: "agent" | "manager"; password?: string }) =>
+    request<{ item: AgentAdminItem }>("/auth/agents", { method: "POST", body: JSON.stringify(body) }),
+  updateAgent: (
+    id: string,
+    body: { name?: string; role?: "agent" | "manager"; status?: "active" | "disabled"; resetPassword?: string },
+  ) =>
+    request<{ item: AgentAdminItem }>(`/auth/agents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  changePassword: (body: { oldPassword: string; newPassword: string }) =>
+    request<{ ok: boolean }>("/auth/change-password", { method: "POST", body: JSON.stringify(body) }),
 
   overview: () => request<OverviewMetrics>("/dashboard/overview"),
 
@@ -378,7 +400,10 @@ export const api = {
 
   aiUsage: (limit = 20) => request<AiUsageSummary>(`/models/usage${qs({ limit })}`),
 
-  search: (query: string) =>
+  search: (
+    query: string,
+    options?: { history?: Array<{ role: "user" | "assistant"; content: string }>; naturalMedical?: boolean },
+  ) =>
     request<{
       query: string;
       hits: SearchHit[];
@@ -387,7 +412,12 @@ export const api = {
       docHits?: DocSearchHit[];
     }>("/ai/search", {
       method: "POST",
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, ...(options ?? {}) }),
+    }),
+  rewriteAnswer: (body: { text: string; tone: "friendly" | "concise" | "professional"; medical?: boolean }) =>
+    request<{ text: string; provider: string | null; degradedReason: string | null }>("/ai/rewrite", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   generalAnswer: (query: string) =>
     request<{ query: string; answer: AnswerResult }>("/ai/general", {

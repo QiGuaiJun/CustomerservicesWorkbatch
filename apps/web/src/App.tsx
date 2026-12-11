@@ -13,6 +13,7 @@ import AnalyticsPage from "./pages/analytics/AnalyticsPage";
 import QualityPage from "./pages/quality/QualityPage";
 import DataCenterPage from "./pages/data/DataCenterPage";
 import SettingsPage from "./pages/settings/SettingsPage";
+import TeamPage from "./pages/team/TeamPage";
 import PlaceholderPage from "./pages/placeholder/PlaceholderPage";
 
 export default function App() {
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/quality" element={<QualityPage />} />
         <Route path="/data" element={<DataCenterPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/team" element={<TeamPage />} />
         <Route path="*" element={<PlaceholderPage title="页面不存在" milestone="—" desc="请从左侧导航选择模块。" />} />
       </Route>
     </Routes>
