@@ -400,16 +400,27 @@ export default function AnalyticsPage() {
         </div>
       </Card>
 
-      <Alert
-        type="info"
-        showIcon
-        message="统计口径与对账说明（I02 / I07）"
-        description={
-          <span>
-            <strong>解决率 = 已解决 ÷ (总咨询 − 待处理)</strong>（分母严格排除待处理；已软删除记录不纳入统计）。点击任意咨询数字或表格「下钻」按钮，均可查看对应原始咨询明细进行 1:1 核对。
-          </span>
-        }
-      />
+      <div
+        style={{
+          padding: "10px 14px",
+          borderRadius: 8,
+          background: "var(--color-surface-feature)",
+          border: "1px solid var(--color-brand-green-soft)",
+          fontSize: 12.5,
+          color: "var(--color-brand-green-dark)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 8,
+        }}
+      >
+        <span>
+          <strong>统计口径（I02 / I07）：</strong>
+          解决率 = 已解决 ÷ (总咨询 − 待处理)，分母严格排除待处理；已软删除记录不纳入统计。
+        </span>
+        <span style={{ fontSize: 12, opacity: 0.85 }}>点击任意指标卡或「下钻」按钮可 1:1 核对原始明细</span>
+      </div>
 
       {loading && !data ? (
         <Skeleton active paragraph={{ rows: 8 }} />
@@ -422,10 +433,15 @@ export default function AnalyticsPage() {
               <Card
                 size="small"
                 hoverable
+                style={{ borderTop: "3px solid var(--color-brand-teal-deep)" }}
                 onClick={() => openDrill({ title: "全部咨询明细" })}
               >
-                <Statistic title="总咨询量（点击下钻）" value={data.overview.totalConsult} valueStyle={{ fontSize: 26 }} />
-                <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 4 }}>
+                <Statistic
+                  title="总咨询量（点击下钻）"
+                  value={data.overview.totalConsult}
+                  valueStyle={{ fontSize: 28, fontWeight: 600, color: "var(--color-ink)", fontVariantNumeric: "tabular-nums" }}
+                />
+                <div style={{ fontSize: 12, color: "var(--color-stone)", marginTop: 4 }}>
                   区间：{dateRange ? `${dateRange[0]} ~ ${dateRange[1]}` : "全部时间"}
                 </div>
               </Card>
@@ -434,39 +450,41 @@ export default function AnalyticsPage() {
               <Card
                 size="small"
                 hoverable
+                style={{ borderTop: "3px solid var(--color-brand-green-mid)" }}
                 onClick={() => openDrill({ title: "已解决咨询明细", status: "resolved" })}
               >
                 <Statistic
                   title="已解决（点击下钻）"
                   value={data.overview.resolved}
-                  valueStyle={{ fontSize: 26, color: "#1D9E75" }}
+                  valueStyle={{ fontSize: 28, fontWeight: 600, color: "var(--color-brand-green-dark)", fontVariantNumeric: "tabular-nums" }}
                 />
-                <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 4 }}>已标记解决的正式记录</div>
+                <div style={{ fontSize: 12, color: "var(--color-stone)", marginTop: 4 }}>已标记解决的正式记录</div>
               </Card>
             </Col>
             <Col span={6}>
               <Card
                 size="small"
                 hoverable
+                style={{ borderTop: "3px solid var(--color-semantic-warning-text)" }}
                 onClick={() => openDrill({ title: "待处理咨询明细", status: "pending" })}
               >
                 <Statistic
                   title="待处理（点击下钻）"
                   value={data.overview.pending}
-                  valueStyle={{ fontSize: 26, color: "#BA7517" }}
+                  valueStyle={{ fontSize: 28, fontWeight: 600, color: "var(--color-semantic-warning-text)", fontVariantNumeric: "tabular-nums" }}
                 />
-                <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 4 }}>不计入解决率分母</div>
+                <div style={{ fontSize: 12, color: "var(--color-stone)", marginTop: 4 }}>不计入解决率分母</div>
               </Card>
             </Col>
             <Col span={6}>
-              <Card size="small">
+              <Card size="small" style={{ borderTop: "3px solid var(--color-brand-green)" }}>
                 <Statistic
                   title="解决率（排除待处理）"
                   value={fmtRate(data.overview.resolutionRate)}
-                  valueStyle={{ fontSize: 26, color: "#1677ff" }}
+                  valueStyle={{ fontSize: 28, fontWeight: 600, color: "var(--color-brand-green-dark)", fontVariantNumeric: "tabular-nums" }}
                 />
-                <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 4 }}>
-                  公式：{data.overview.resolved} ÷ ({data.overview.totalConsult} − {data.overview.pending})
+                <div style={{ fontSize: 12, color: "var(--color-stone)", marginTop: 4, fontFamily: "var(--font-code-md)" }}>
+                  {data.overview.resolved} ÷ ({data.overview.totalConsult} − {data.overview.pending})
                 </div>
               </Card>
             </Col>
@@ -525,9 +543,8 @@ export default function AnalyticsPage() {
                           style={{
                             width: 24,
                             height: pct,
-                            background: "#1677ff",
+                            background: "linear-gradient(180deg, #00A35C 0%, #00684A 100%)",
                             borderRadius: "4px 4px 0 0",
-                            opacity: 0.85,
                           }}
                         />
                         <span style={{ fontSize: 10, color: "#8b95a5", marginTop: 4 }}>{t.date.slice(5)}</span>

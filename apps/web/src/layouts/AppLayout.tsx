@@ -101,27 +101,58 @@ export default function AppLayout() {
   }, [location.pathname]);
 
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Sider width={216} theme="light" style={{ borderRight: "1px solid #eef0f3", position: "sticky", top: 0, height: "100vh", overflowY: "auto" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "16px 20px 12px" }}>
-          <div style={{ width: 26, height: 26, borderRadius: 6, background: "#185FA5", color: "#fff", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            客
+    <Layout style={{ minHeight: "100vh", background: "var(--color-surface)" }}>
+      <Sider
+        width={224}
+        theme="dark"
+        className="mdb-sider"
+        style={{ position: "sticky", top: 0, height: "100vh", overflowY: "auto" }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "16px 18px 14px",
+            borderBottom: "1px solid var(--color-hairline-dark)",
+            marginBottom: 8,
+          }}
+        >
+          <div
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: 8,
+              background: "var(--color-brand-green)",
+              color: "var(--color-brand-teal-deep)",
+              fontSize: 15,
+              fontWeight: 800,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            森
           </div>
-          <div style={{ lineHeight: 1.2 }}>
-            <div style={{ fontSize: 14, fontWeight: 500 }}>客服智能工作台</div>
-            <div style={{ fontSize: 11, color: "#8b95a5" }}>知识驱动 · V1.0 原型</div>
+          <div style={{ lineHeight: 1.25 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "#FFFFFF", letterSpacing: 0.2 }}>客服智能工作台</div>
+            <div style={{ fontSize: 11, color: "var(--color-on-dark-muted)", marginTop: 2 }}>
+              知识驱动 · 医药健康
+            </div>
           </div>
         </div>
         <Menu
+          theme="dark"
           mode="inline"
           selectedKeys={selected}
           items={NAV_ITEMS}
           onClick={({ key }) => navigate(key)}
-          style={{ borderInlineEnd: "none", paddingBottom: 16 }}
+          style={{ borderInlineEnd: "none", paddingBottom: 20 }}
         />
       </Sider>
 
-      <Layout>
+      <Layout style={{ background: "var(--color-surface)" }}>
         <Header
           style={{
             height: 56,
@@ -129,12 +160,33 @@ export default function AppLayout() {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            borderBottom: "1px solid #eef0f3",
+            background: "var(--color-canvas)",
+            borderBottom: "1px solid var(--color-hairline)",
           }}
         >
-          <div style={{ fontSize: 15, fontWeight: 500 }}>{title}</div>
+          <Space size={10}>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: "var(--color-brand-green)",
+                display: "inline-block",
+                boxShadow: "0 0 0 3px var(--color-surface-feature)",
+              }}
+            />
+            <span style={{ fontSize: 15, fontWeight: 600, color: "var(--color-ink)" }}>{title}</span>
+          </Space>
           <Space size={16}>
-            <Tag color={overview && overview.pendingExport > 0 ? "processing" : "success"} style={{ marginInlineEnd: 0 }}>
+            <Tag
+              style={{
+                marginInlineEnd: 0,
+                background: overview && overview.pendingExport > 0 ? "var(--color-semantic-warning-bg)" : "var(--color-surface-feature)",
+                color: overview && overview.pendingExport > 0 ? "var(--color-semantic-warning-text)" : "var(--color-brand-green-dark)",
+                borderColor: overview && overview.pendingExport > 0 ? "#F2DFB6" : "var(--color-brand-green-soft)",
+                fontWeight: 500,
+              }}
+            >
               {overview?.lastSyncAt ? `上次导出 ${overview.lastSyncAt}` : "尚未导出"} · 待导出{" "}
               {overview?.pendingExport ?? 0}
             </Tag>
@@ -150,10 +202,18 @@ export default function AppLayout() {
               placement="bottomRight"
             >
               <Space style={{ cursor: "pointer" }} size={8}>
-                <Avatar size={26} style={{ background: "#E6F1FB", color: "#185FA5", fontSize: 12 }}>
+                <Avatar
+                  size={28}
+                  style={{
+                    background: "var(--color-brand-teal-deep)",
+                    color: "var(--color-brand-green)",
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
                   {(agent?.name ?? "?").slice(0, 1)}
                 </Avatar>
-                <span style={{ fontSize: 13, color: "#5f6b7a" }}>
+                <span style={{ fontSize: 13, color: "var(--color-slate)", fontWeight: 500 }}>
                   {agent?.name ?? "未登录"}
                   {agent ? ` · ${AGENT_ROLE_LABEL[agent.role]}` : ""}
                 </span>

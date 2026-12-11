@@ -13,14 +13,55 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       locale={zhCN}
       theme={{
         token: {
-          colorPrimary: "#185FA5",
-          borderRadius: 6,
+          colorPrimary: "#00684A",
+          colorInfo: "#00684A",
+          colorInfoBg: "#E3FCEF",
+          colorInfoBorder: "#9CE0BC",
+          colorSuccess: "#00874E",
+          colorSuccessBg: "#E8F8F0",
+          colorSuccessBorder: "#A3E0C2",
+          colorWarning: "#7A5418",
+          colorWarningBg: "#FFF8E0",
+          colorWarningBorder: "#F0D590",
+          colorLink: "#00684A",
+          colorLinkHover: "#00523A",
+          colorText: "#001E2B",
+          colorTextSecondary: "#2C3E4A",
+          colorTextTertiary: "#4D5F6E",
+          colorTextQuaternary: "#697B8A",
+          colorTextDescription: "#4D5F6E",
+          colorTextPlaceholder: "#6C7C89",
+          colorBgLayout: "#F9FBFA",
+          colorBgContainer: "#FFFFFF",
+          colorBorder: "#E1E5E8",
+          colorBorderSecondary: "#ECEFF1",
+          borderRadius: 8,
           fontSize: 14,
-          colorBgLayout: "#f5f7fa",
+          fontFamily:
+            '"Euclid Circular A", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
         },
         components: {
-          Layout: { headerBg: "#ffffff", siderBg: "#ffffff" },
-          Menu: { itemSelectedBg: "#E6F1FB", itemSelectedColor: "#185FA5" },
+          Layout: {
+            headerBg: "#FFFFFF",
+            siderBg: "#001E2B",
+            bodyBg: "#F9FBFA",
+          },
+          Button: {
+            primaryShadow: "none",
+            fontWeight: 500,
+          },
+          Card: {
+            headerFontSize: 14,
+            borderRadiusLG: 10,
+          },
+          Tag: {
+            borderRadiusSM: 6,
+          },
+          Tabs: {
+            inkBarColor: "#00684A",
+            itemActiveColor: "#00684A",
+            itemSelectedColor: "#00684A",
+          },
         },
       }}
     >

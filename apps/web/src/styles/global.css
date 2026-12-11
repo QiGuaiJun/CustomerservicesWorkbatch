@@ -1,3 +1,5 @@
+@import "./design-tokens.css";
+
 * {
   box-sizing: border-box;
 }
@@ -10,10 +12,9 @@ body,
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC",
-    "Hiragino Sans GB", sans-serif;
-  background: #f5f7fa;
-  color: #1f2329;
+  font-family: var(--font-sans);
+  background: var(--color-surface);
+  color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -23,40 +24,182 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d0d5dd;
-  border-radius: 4px;
+  background: var(--color-hairline-strong);
+  border-radius: var(--radius-xs);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #b6bdc7;
+  background: var(--color-stone);
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
+/* MongoDB Atlas 风格深墨青侧栏细节 */
+.mdb-sider {
+  background: var(--color-brand-teal-deep) !important;
+  border-right: 1px solid var(--color-hairline-dark);
+}
+
+.mdb-sider .ant-menu-dark {
+  background: transparent !important;
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item-group-title {
+  color: #9eb4c2;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  padding: 12px 18px 6px;
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item {
+  color: #e6eef2;
+  border-radius: var(--radius-sm);
+  margin: 2px 10px;
+  width: calc(100% - 20px);
+  height: 38px;
+  line-height: 38px;
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item .anticon {
+  color: #b7c9d4;
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #ffffff !important;
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item:hover .anticon {
+  color: #ffffff !important;
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item-selected {
+  background: rgba(0, 237, 100, 0.16) !important;
+  color: #5cf29b !important;
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--color-brand-green);
+}
+
+.mdb-sider .ant-menu-dark .ant-menu-item-selected .anticon {
+  color: #5cf29b !important;
+}
+
+/* 深墨青背景条上的高对比按钮，防止 AntD 默认 hover 变暗/变绿导致看不清 */
+.mdb-dark-btn.ant-btn {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+
+.mdb-dark-btn.ant-btn:hover,
+.mdb-dark-btn.ant-btn:focus {
+  background: rgba(255, 255, 255, 0.2) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.5) !important;
+}
+
+.mdb-dark-btn-primary.ant-btn {
+  background: var(--color-brand-green) !important;
+  color: var(--color-brand-teal-deep) !important;
+  border-color: var(--color-brand-green) !important;
+  font-weight: 600;
+}
+
+.mdb-dark-btn-primary.ant-btn:hover,
+.mdb-dark-btn-primary.ant-btn:focus {
+  background: #2ef581 !important;
+  color: var(--color-brand-teal-deep) !important;
+  border-color: #2ef581 !important;
+}
+
+/* 全局文字可读性加固（WCAG AA 对比度） */
+.ant-statistic-title,
+.ant-descriptions-item-label,
+.ant-form-item-label > label {
+  color: var(--color-slate) !important;
+}
+
+.ant-form-item-extra,
+.ant-empty-description,
+.ant-list-item-meta-description {
+  color: var(--color-stone) !important;
+}
+
+.ant-alert-info {
+  background-color: #edf7f2;
+  border-color: #b7e4cc;
+}
+
+.ant-alert-info .ant-alert-message,
+.ant-alert-info .ant-alert-description {
+  color: var(--color-ink);
+}
+
+/* 修正 AntD 5 在深森林绿 colorInfo 下自动派生 Tag 背景偏暗的问题 */
+.ant-tag-processing {
+  background: #e3fcef !important;
+  color: #005a3e !important;
+  border-color: #9ce0bc !important;
+  font-weight: 500;
+}
+
+.ant-tag-success {
+  background: #e8f8f0 !important;
+  color: #00684a !important;
+  border-color: #a3e0c2 !important;
+}
+
+.ant-tag-warning {
+  background: #fff8e0 !important;
+  color: #7a5418 !important;
+  border-color: #f0d590 !important;
+}
+
+/* 卡片与表格的 MongoDB 干净细线层次 */
+.ant-card {
+  border-color: var(--color-hairline);
+  box-shadow: 0 1px 2px rgba(0, 30, 43, 0.03);
+}
+
+.ant-card-head {
+  border-bottom-color: var(--color-hairline-soft);
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  background: var(--color-surface-soft);
+  color: var(--color-slate);
+  font-weight: 600;
+  border-bottom-color: var(--color-hairline);
+}
+
 .panel-title {
   font-size: 13px;
-  font-weight: 500;
-  color: #5f6b7a;
+  font-weight: 600;
+  color: var(--color-slate);
   margin-bottom: 8px;
 }
 
 .qa-answer-text {
   white-space: pre-wrap;
-  line-height: 1.75;
-  font-size: 14px;
+  line-height: 1.8;
+  font-size: 14.5px;
+  color: var(--color-ink);
 }
 
 .quote-block {
-  border-left: 2px solid #d0d5dd;
-  padding-left: 10px;
-  color: #5f6b7a;
+  border-left: 3px solid var(--color-brand-green-dark);
+  background: var(--color-surface);
+  padding: 8px 12px;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--color-slate);
   font-size: 13px;
   line-height: 1.7;
 }
 
 .nav-group-title {
   font-size: 12px;
-  color: #8b95a5;
+  color: var(--color-stone);
 }

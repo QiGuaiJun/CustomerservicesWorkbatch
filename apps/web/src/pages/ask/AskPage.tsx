@@ -47,9 +47,9 @@ const FEEDBACK_ACTIONS: Array<{ type: FeedbackType; label: string }> = [
 ];
 
 const MODE_META: Record<AnswerResult["mode"], { label: string; color: string; tip: string }> = {
-  generated: { label: "AI 生成", color: "blue", tip: "基于内部知识库组织表达，非原文照搬，请核对后发送" },
+  generated: { label: "AI 生成", color: "green", tip: "基于内部知识库组织表达，非原文照搬，请核对后发送" },
   excerpt: { label: "原文摘录", color: "gold", tip: "医疗相关或模型降级：仅展示内部资料原文，未作改写与推断" },
-  rejected: { label: "无可依据", color: "red", tip: "四库（QA/说明书/商品/医药书库）均未达到可信阈值，已拒绝自动生成（0 Token）" },
+  rejected: { label: "库内暂无依据", color: "default", tip: "四库（QA/说明书/商品/医药书库）均未命中，已拦截自动生成（0 Token）" },
   general_ai: {
     label: "AI 通用参考",
     color: "purple",
@@ -313,7 +313,16 @@ export default function AskPage() {
         {searched && answer && (
           <Card
             size="small"
-            style={{ marginBottom: 16 }}
+            style={{
+              marginBottom: 16,
+              borderTop: `3px solid ${
+                answer.mode === "rejected"
+                  ? "var(--color-semantic-warning-text)"
+                  : answer.mode === "general_ai"
+                    ? "var(--color-accent-purple)"
+                    : "var(--color-brand-green-dark)"
+              }`,
+            }}
             title={
               <Space size={8}>
                 <span>参考回复</span>
@@ -360,31 +369,39 @@ export default function AskPage() {
               <div style={{ fontSize: 12, color: "#8f5a00", marginTop: 8 }}>已降级：{answer.degradedReason}</div>
             )}
             {answer.mode === "rejected" && (
-              <Alert
-                style={{ marginTop: 12 }}
-                type="warning"
-                showIcon
-                icon={<WarningOutlined />}
-                message="内部四库暂无可靠知识依据（本次 0 Token）"
-                description="若为天气/闲聊等非业务问题无需调用 AI；若为医药或产品延伸问题，可按需点击「AI 通用参考草稿」获取参考思路，或反馈为知识库缺口。"
-                action={
-                  <Space direction="vertical" size={6}>
-                    <Button
-                      size="small"
-                      type="primary"
-                      ghost
-                      icon={<RobotOutlined />}
-                      loading={generalLoading}
-                      onClick={() => void runGeneralAnswer()}
-                    >
-                      AI 通用参考草稿
-                    </Button>
-                    <Button size="small" loading={feedbackSending === "gap"} onClick={() => void submitFeedback("gap")}>
-                      反馈缺口
-                    </Button>
-                  </Space>
-                }
-              />
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: "12px 14px",
+                  borderRadius: 8,
+                  background: "var(--color-semantic-warning-bg)",
+                  border: "1px solid #EFE0B8",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 12,
+                }}
+              >
+                <div style={{ fontSize: 12.5, color: "var(--color-semantic-warning-text)", flex: 1, minWidth: 240 }}>
+                  <WarningOutlined style={{ marginRight: 6 }} />
+                  若为医药或产品延伸问题，可按需调用 DeepSeek 生成参考草稿，或反馈为知识库缺口。
+                </div>
+                <Space size={8}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<RobotOutlined />}
+                    loading={generalLoading}
+                    onClick={() => void runGeneralAnswer()}
+                  >
+                    AI 通用参考草稿
+                  </Button>
+                  <Button size="small" loading={feedbackSending === "gap"} onClick={() => void submitFeedback("gap")}>
+                    反馈缺口
+                  </Button>
+                </Space>
+              </div>
             )}
             {answer.mode !== "rejected" && (
               <div style={{ marginTop: 12, borderTop: "1px solid #f0f2f5", paddingTop: 10 }}>
