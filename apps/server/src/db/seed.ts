@@ -260,11 +260,12 @@ const agents: Array<[string, string, string]> = [
   ["A003", "小张", "agent"],
 ];
 
+// username 与工号同值：v10 迁移补列后人员管理接口按该列查询，插入时不写会留 NULL
 const insertAgent = db.prepare(
-  "INSERT INTO agent (id, name, role, status, password_hash, created_at) VALUES (?, ?, ?, 'active', ?, ?)",
+  "INSERT INTO agent (id, username, name, role, status, password_hash, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
 );
 const initialHash = hashPassword(INITIAL_PASSWORD);
-for (const [id, name, role] of agents) insertAgent.run(id, name, role, initialHash, now);
+for (const [id, name, role] of agents) insertAgent.run(id, id, name, role, initialHash, now);
 
 interface SeedQa {
   id: string;

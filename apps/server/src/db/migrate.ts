@@ -377,4 +377,26 @@ export function migrate(): void {
     `);
     db.exec("PRAGMA user_version = 9");
   }
+
+  /**
+   * v10：补齐 agent.username 列。
+   *
+   * 背景：M6 人员与权限模块的接口（GET/POST/PATCH /auth/agents）按
+   * agent.username 查询与写入，但 v1 建表时只有 id，从未创建该列，
+   * 导致人员列表、新增账号、编辑账号三条链路全部报
+   * "no such column: username"。全新库同样复现，属上游缺陷。
+   *
+   * 处理：补列并把历史数据的 username 回填为工号（id）——
+   * 本项目 username 与 id 语义一致，登录也一直按 id 进行。
+   * SQLite 的 UNIQUE 不能随 ADD COLUMN 一起加，故先补列、再建唯一索引。
+   */
+  if (row.user_version < 10) {
+    const cols = db.prepare("PRAGMA table_info(agent)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "username")) {
+      db.exec(`ALTER TABLE agent ADD COLUMN username TEXT`);
+    }
+    db.exec(`UPDATE agent SET username = id WHERE username IS NULL OR username = ''`);
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_username ON agent(username)`);
+    db.exec("PRAGMA user_version = 10");
+  }
 }
