@@ -138,6 +138,7 @@ const READER_THEMES: Record<
 interface ReaderPage {
   pageIndex: number;
   title: string;
+  isChapterStart: boolean;
   paragraphs: string[];
   sourcePageNo: number | null;
 }
@@ -157,11 +158,75 @@ function convertToSimplified(text: string): string {
   return out;
 }
 
-const MAX_CHARS_PER_PAGE = 900;
+const READER_HEADING_RE: RegExp[] = [
+  /^#{1,4}\s+(.+)$/,
+  /^(【[^】]{1,24}】)\s*$/,
+  /^(第[一二三四五六七八九十百千万零〇0-9]+[卷部编册]\s*[^\n]{0,20}\s+第[一二三四五六七八九十百千万零〇0-9]+[章节回篇]\s*[^\n]{0,30})$/,
+  /^(第[一二三四五六七八九十百千万零〇0-9]+[章节回篇卷条款部讲]\s*[^\n]{0,36})$/,
+  /^(卷[一二三四五六七八九十百零〇0-9]+\s*[^\n]{0,24})$/,
+];
 
-/** 将章节切片或原始正文整理成电子书书页（同章节合并并按单页字数自动分页，避免超长单页） */
-function buildBookPages(doc: MedicalDocItem | null, chunks: DocChunkItem[]): ReaderPage[] {
+function matchReaderHeading(line: string): string | null {
+  const t = line.trim();
+  if (!t || t.length > 60) return null;
+  for (const re of READER_HEADING_RE) {
+    const m = t.match(re);
+    if (m) return m[1].trim();
+  }
+  return null;
+}
+
+interface TocChapterItem {
+  title: string;
+  startPageIndex: number;
+  pageCount: number;
+}
+
+/**
+ * 按当前字号与单/双页模式计算一屏不滚动的精确排版预算，
+ * 使每一页书纸刚好铺满视口、无需上下滑动即可流畅翻页。
+ */
+function calcPageBudget(fontSize: number, spreadMode: "single" | "spread"): {
+  charsPerLine: number;
+  maxLines: number;
+} {
+  // 18px 双页下，单页宽度约 580px（每行约 29 字），可视正文高约 560px（行高 ~33px，约 15.5 行）
+  const baseWidthPx = spreadMode === "spread" ? 560 : 880;
+  const charsPerLine = Math.max(16, Math.floor(baseWidthPx / (fontSize * 1.05)));
+  const lineHeightPx = fontSize * 1.85;
+  const maxLines = Math.max(9, Math.floor(530 / lineHeightPx));
+  return { charsPerLine, maxLines };
+}
+
+/** 将过长单段按句号/问号/感叹号拆成若干自然段，避免单段撑破一页 */
+function splitLongParagraph(p: string, maxChars: number): string[] {
+  if (p.length <= maxChars) return [p];
+  const sentences = p.split(/(?<=[。！？；…”」])/);
+  const out: string[] = [];
+  let buf = "";
+  for (const s of sentences) {
+    if (buf.length + s.length > maxChars && buf.trim()) {
+      out.push(buf.trim());
+      buf = s;
+    } else {
+      buf += s;
+    }
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out.length > 0 ? out : [p];
+}
+
+/** 将章节切片或原始正文整理成电子书书页（按视口行数精准分页，无需滚动；每章仅首页显示大标题） */
+function buildBookPages(
+  doc: MedicalDocItem | null,
+  chunks: DocChunkItem[],
+  fontSize = 18,
+  spreadMode: "single" | "spread" = "spread",
+): ReaderPage[] {
   if (!doc) return [];
+
+  const { charsPerLine, maxLines } = calcPageBudget(fontSize, spreadMode);
+  const maxSingleParaChars = Math.max(140, Math.floor(charsPerLine * (maxLines - 2) * 0.7));
 
   const paginateSections = (
     sections: Array<{ title: string; paragraphs: string[]; sourcePageNo: number | null }>,
@@ -169,25 +234,37 @@ function buildBookPages(doc: MedicalDocItem | null, chunks: DocChunkItem[]): Rea
     const pages: ReaderPage[] = [];
     for (const sec of sections) {
       let curParas: string[] = [];
-      let curChars = 0;
-      for (const p of sec.paragraphs) {
-        if (curParas.length > 0 && curChars + p.length > MAX_CHARS_PER_PAGE) {
+      let isChapterStart = true;
+      // 章节首页要给大标题预留约 2.2 行空间
+      let usedLines = 2.2;
+
+      const normalizedParas: string[] = [];
+      for (const rawP of sec.paragraphs) {
+        normalizedParas.push(...splitLongParagraph(rawP, maxSingleParaChars));
+      }
+
+      for (const p of normalizedParas) {
+        const pLines = Math.ceil((p.length + 2) / charsPerLine) + 0.42;
+        if (curParas.length > 0 && usedLines + pLines > maxLines) {
           pages.push({
             pageIndex: pages.length,
             title: sec.title,
+            isChapterStart,
             paragraphs: curParas,
             sourcePageNo: sec.sourcePageNo,
           });
           curParas = [];
-          curChars = 0;
+          isChapterStart = false;
+          usedLines = 0;
         }
         curParas.push(p);
-        curChars += p.length;
+        usedLines += pLines;
       }
       if (curParas.length > 0) {
         pages.push({
           pageIndex: pages.length,
           title: sec.title,
+          isChapterStart,
           paragraphs: curParas,
           sourcePageNo: sec.sourcePageNo,
         });
@@ -213,18 +290,60 @@ function buildBookPages(doc: MedicalDocItem | null, chunks: DocChunkItem[]): Rea
     return paginateSections(grouped);
   }
 
-  const raw = doc.rawText.trim();
+  const raw = doc.rawText.replace(/\r\n/g, "\n").trim();
   if (!raw) return [];
+
+  // 未审核书籍（chunks=0）也按章节标题自动拆分，避免整本长篇合并成同一个标题
   const rawPages = raw.split("\f").filter((s) => s.trim());
-  const sections = rawPages.map((p, i) => ({
-    title: rawPages.length > 1 ? `第 ${i + 1} 节` : doc.docName,
-    paragraphs: p
-      .split(/\n+/)
-      .map((line) => line.trim())
-      .filter(Boolean),
-    sourcePageNo: i + 1,
-  }));
+  const sections: Array<{ title: string; paragraphs: string[]; sourcePageNo: number | null }> = [];
+  let currentTitle = doc.docName;
+  let currentParas: string[] = [];
+  let currentSourcePage: number | null = 1;
+
+  const flushSection = () => {
+    if (currentParas.length > 0) {
+      sections.push({ title: currentTitle, paragraphs: currentParas, sourcePageNo: currentSourcePage });
+      currentParas = [];
+    }
+  };
+
+  rawPages.forEach((rawPage, pIdx) => {
+    const lines = rawPage.split("\n");
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || /^[-=—_*]{4,}$/.test(line)) continue;
+      const heading = matchReaderHeading(line);
+      if (heading) {
+        flushSection();
+        currentTitle = heading;
+        currentSourcePage = pIdx + 1;
+      } else {
+        currentParas.push(line);
+      }
+    }
+    if (rawPages.length > 1) {
+      flushSection();
+      currentTitle = `第 ${pIdx + 2} 节`;
+      currentSourcePage = pIdx + 2;
+    }
+  });
+  flushSection();
+
   return paginateSections(sections);
+}
+
+/** 从书页列表提取去重后的章节目录（同一章节跨多页只显示一条目录项） */
+function buildTocChapters(pages: ReaderPage[]): TocChapterItem[] {
+  const chapters: TocChapterItem[] = [];
+  for (const p of pages) {
+    const prev = chapters[chapters.length - 1];
+    if (prev && prev.title === p.title) {
+      prev.pageCount += 1;
+    } else {
+      chapters.push({ title: p.title, startPageIndex: p.pageIndex, pageCount: 1 });
+    }
+  }
+  return chapters;
 }
 
 function evidenceBadgeColor(level: EvidenceLevel): string {
@@ -235,6 +354,14 @@ function evidenceBadgeColor(level: EvidenceLevel): string {
 
 type StudyState = "unread" | "reading" | "done";
 const STUDY_STORAGE_KEY = "csw_medical_library_study_v1";
+const PROGRESS_STORAGE_KEY = "csw_medical_library_progress_v1";
+
+interface SavedBookProgress {
+  pageIdx: number;
+  chapterTitle: string;
+  totalPages: number;
+  updatedAt: string;
+}
 
 function loadStudyMap(): Record<string, StudyState> {
   try {
@@ -242,6 +369,25 @@ function loadStudyMap(): Record<string, StudyState> {
     return raw ? (JSON.parse(raw) as Record<string, StudyState>) : {};
   } catch {
     return {};
+  }
+}
+
+function loadProgressMap(): Record<string, SavedBookProgress> {
+  try {
+    const raw = localStorage.getItem(PROGRESS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, SavedBookProgress>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBookProgress(docNo: string, progress: SavedBookProgress) {
+  try {
+    const map = loadProgressMap();
+    map[docNo] = progress;
+    localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
   }
 }
 
@@ -290,6 +436,7 @@ export default function MedicalKnowledgePage() {
   const [readerTheme, setReaderTheme] = useState<ReaderThemeKey>("parchment");
   const [fontSize, setFontSize] = useState(18);
   const [tocOpen, setTocOpen] = useState(false);
+  const [tocKeyword, setTocKeyword] = useState("");
   const [pdfMode, setPdfMode] = useState(false);
   const [simplifyMode, setSimplifyMode] = useState(false);
 
@@ -319,9 +466,30 @@ export default function MedicalKnowledgePage() {
   const [pubAutoPublish, setPubAutoPublish] = useState(true);
   const [pubImportingId, setPubImportingId] = useState<string | null>(null);
 
-  const bookPages = useMemo(() => buildBookPages(readerDoc, readerChunks), [readerDoc, readerChunks]);
+  const bookPages = useMemo(
+    () => buildBookPages(readerDoc, readerChunks, fontSize, spreadMode),
+    [readerDoc, readerChunks, fontSize, spreadMode],
+  );
+  const tocChapters = useMemo(() => buildTocChapters(bookPages), [bookPages]);
+  const filteredTocChapters = useMemo(() => {
+    const kw = tocKeyword.trim().toLowerCase();
+    if (!kw) return tocChapters;
+    return tocChapters.filter((c) => c.title.toLowerCase().includes(kw));
+  }, [tocChapters, tocKeyword]);
   const pageStep = spreadMode === "spread" ? 2 : 1;
   const hasPdfAttachment = Boolean(readerDoc?.sourceFile?.toLowerCase().endsWith(".pdf"));
+
+  // 自动持久化当前阅读页码，下次打开自动续读上次位置
+  useEffect(() => {
+    if (!readerOpen || !readerDoc || readerLoading || bookPages.length === 0) return;
+    const curPage = bookPages[pageIdx];
+    saveBookProgress(readerDoc.docNo, {
+      pageIdx,
+      chapterTitle: curPage?.title ?? readerDoc.docName,
+      totalPages: bookPages.length,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [readerOpen, readerDoc, readerLoading, pageIdx, bookPages]);
 
   const setBookStudyState = (docNo: string, state: StudyState) => {
     setStudyMap((prev) => {
@@ -437,6 +605,7 @@ export default function MedicalKnowledgePage() {
     setReaderDoc(presetDoc);
     setReaderChunks([]);
     setPageIdx(0);
+    setTocKeyword("");
     setPdfMode(false);
     setReaderLoading(true);
 
@@ -444,10 +613,18 @@ export default function MedicalKnowledgePage() {
       const res = await api.getMedicalDoc(docNo);
       setReaderDoc(res.item);
       setReaderChunks(res.chunks);
+      const pages = buildBookPages(res.item, res.chunks, fontSize, spreadMode);
       if (highlightSection) {
-        const pages = buildBookPages(res.item, res.chunks);
         const foundIdx = pages.findIndex((p) => p.title === highlightSection);
         if (foundIdx >= 0) setPageIdx(foundIdx);
+      } else {
+        // 自动恢复上次阅读位置
+        const saved = loadProgressMap()[res.item.docNo];
+        if (saved && saved.pageIdx > 0 && pages.length > 0) {
+          const restoredIdx = Math.min(saved.pageIdx, Math.max(0, pages.length - 1));
+          setPageIdx(restoredIdx);
+          message.info(`已自动定位到上次阅读位置：第 ${restoredIdx + 1} 页`);
+        }
       }
       // 首次翻开自动记为「在读」
       if (!studyMap[res.item.docNo] || studyMap[res.item.docNo] === "unread") {
@@ -774,29 +951,31 @@ export default function MedicalKnowledgePage() {
           <span>{simplifyMode ? convertToSimplified(page.title) : page.title}</span>
         </div>
 
-        {/* 章节标题与正文 */}
+        {/* 章节标题与正文（仅章节首屏显示大标题，续页直接接续正文，无需上下滚动） */}
         <div style={{ flex: 1, overflowY: "auto", paddingRight: 4 }}>
-          <h3
-            style={{
-              fontFamily: SERIF_FONT,
-              fontSize: fontSize + 4,
-              fontWeight: 600,
-              color: theme.text,
-              margin: "0 0 18px",
-              lineHeight: 1.45,
-            }}
-          >
-            {simplifyMode ? convertToSimplified(page.title) : page.title}
-          </h3>
+          {page.isChapterStart && (
+            <h3
+              style={{
+                fontFamily: SERIF_FONT,
+                fontSize: fontSize + 4,
+                fontWeight: 600,
+                color: theme.text,
+                margin: "0 0 16px",
+                lineHeight: 1.4,
+              }}
+            >
+              {simplifyMode ? convertToSimplified(page.title) : page.title}
+            </h3>
+          )}
           {page.paragraphs.map((para, idx) => (
             <p
               key={idx}
               style={{
                 fontFamily: SERIF_FONT,
                 fontSize,
-                lineHeight: 1.95,
+                lineHeight: 1.85,
                 textIndent: "2em",
-                margin: "0 0 14px",
+                margin: "0 0 11px",
                 color: theme.text,
                 letterSpacing: "0.02em",
                 textAlign: "justify",
@@ -807,11 +986,11 @@ export default function MedicalKnowledgePage() {
           ))}
         </div>
 
-        {/* 书页页脚页码 */}
+        {/* 书页页脚极简页码（仿纸质书，不与底栏重复） */}
         <div
           style={{
-            marginTop: 16,
-            paddingTop: 10,
+            marginTop: 12,
+            paddingTop: 8,
             borderTop: `1px solid ${theme.border}`,
             display: "flex",
             justifyContent: side === "left" ? "flex-start" : side === "right" ? "flex-end" : "center",
@@ -820,7 +999,7 @@ export default function MedicalKnowledgePage() {
             fontFamily: SERIF_FONT,
           }}
         >
-          — {page.pageIndex + 1} / {bookPages.length} —
+          {page.pageIndex + 1}
         </div>
       </div>
     );
@@ -1125,10 +1304,15 @@ export default function MedicalKnowledgePage() {
                     {shelf.books.map((book) => {
                       const seed = bookVisualSeed(book.docNo);
                       const binding = REAL_BOOK_BINDINGS[seed % REAL_BOOK_BINDINGS.length];
-                      const bookHeight = 186 + (seed % 4) * 10;
-                      const bookWidth = 52 + ((seed >> 3) % 3) * 8;
+                      const bookHeight = 198 + (seed % 3) * 8;
+                      const bookWidth = 58 + ((seed >> 3) % 2) * 6;
                       const study = studyMap[book.docNo];
-                      const cleanTitle = book.docName.replace(/[《》]/g, "");
+                      const cleanTitle = book.docName
+                        .replace(/[《》]/g, "")
+                        .replace(/[（(][^）)]*[）)]/g, "")
+                        .replace(/\s+/g, "")
+                        .trim();
+                      const spineTitle = cleanTitle.length > 9 ? `${cleanTitle.slice(0, 8)}…` : cleanTitle;
 
                       return (
                         <button
@@ -1169,23 +1353,37 @@ export default function MedicalKnowledgePage() {
 
                             <div
                               style={{
-                                writingMode: "vertical-rl",
-                                textOrientation: "upright",
-                                fontFamily: SERIF_FONT,
-                                fontSize: bookWidth >= 60 ? 13 : 12,
-                                fontWeight: 600,
-                                letterSpacing: 1.5,
-                                lineHeight: 1.25,
-                                color: binding.text,
-                                maxHeight: bookHeight - 76,
+                                flex: 1,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                width: "100%",
                                 overflow: "hidden",
-                                padding: binding.isClassicPaper ? "5px 3px" : "2px 0",
-                                border: binding.isClassicPaper ? `1px solid ${binding.rule}` : "none",
-                                background: binding.isClassicPaper ? "rgba(255, 253, 248, 0.65)" : "transparent",
-                                textAlign: "center",
+                                padding: "6px 0",
                               }}
                             >
-                              {cleanTitle.length > 12 ? `${cleanTitle.slice(0, 11)}…` : cleanTitle}
+                              <div
+                                style={{
+                                  writingMode: "vertical-rl",
+                                  textOrientation: "upright",
+                                  whiteSpace: "nowrap",
+                                  fontFamily: SERIF_FONT,
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  letterSpacing: 2,
+                                  lineHeight: 1,
+                                  color: binding.text,
+                                  maxHeight: bookHeight - 78,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  padding: binding.isClassicPaper ? "6px 4px" : "2px 0",
+                                  border: binding.isClassicPaper ? `1px solid ${binding.rule}` : "none",
+                                  background: binding.isClassicPaper ? "rgba(255, 253, 248, 0.72)" : "transparent",
+                                  textAlign: "center",
+                                }}
+                              >
+                                {spineTitle}
+                              </div>
                             </div>
 
                             <div
@@ -1473,46 +1671,64 @@ export default function MedicalKnowledgePage() {
             </div>
           ) : (
             <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
-              {/* 左侧可折叠电子书目录 */}
+              {/* 左侧可折叠电子书目录（按去重章节显示 + 支持搜章名） */}
               {tocOpen && (
                 <div
                   style={{
-                    width: 240,
+                    width: 270,
                     flexShrink: 0,
                     background: theme.barBg,
                     borderRight: `1px solid ${theme.border}`,
-                    overflowY: "auto",
-                    padding: "14px 10px",
+                    display: "flex",
+                    flexDirection: "column",
+                    padding: "12px 10px",
                   }}
                 >
-                  <div style={{ fontSize: 12, fontWeight: 600, color: theme.muted, padding: "0 8px 10px" }}>
-                    目录（共 {bookPages.length} 章）
+                  <div style={{ fontSize: 12, fontWeight: 600, color: theme.muted, padding: "0 4px 8px" }}>
+                    目录（共 {tocChapters.length} 章 · {bookPages.length} 页）
                   </div>
-                  <Space direction="vertical" size={4} style={{ width: "100%" }}>
-                    {bookPages.map((p) => {
-                      const active =
-                        p.pageIndex === pageIdx || (spreadMode === "spread" && p.pageIndex === pageIdx + 1);
-                      return (
-                        <div
-                          key={p.pageIndex}
-                          onClick={() => setPageIdx(p.pageIndex)}
-                          style={{
-                            cursor: "pointer",
-                            padding: "8px 10px",
-                            borderRadius: 6,
-                            fontSize: 13,
-                            fontFamily: SERIF_FONT,
-                            background: active ? theme.pageBg : "transparent",
-                            color: active ? theme.text : theme.muted,
-                            fontWeight: active ? 600 : 400,
-                            border: active ? `1px solid ${theme.border}` : "1px solid transparent",
-                          }}
-                        >
-                          {p.title}
-                        </div>
-                      );
-                    })}
-                  </Space>
+                  <Input
+                    size="small"
+                    allowClear
+                    placeholder="搜索章节名..."
+                    value={tocKeyword}
+                    onChange={(e) => setTocKeyword(e.target.value)}
+                    style={{ marginBottom: 8 }}
+                  />
+                  <div style={{ flex: 1, overflowY: "auto" }}>
+                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                      {filteredTocChapters.map((ch) => {
+                        const chEnd = ch.startPageIndex + ch.pageCount - 1;
+                        const active = pageIdx >= ch.startPageIndex && pageIdx <= chEnd;
+                        return (
+                          <div
+                            key={`${ch.startPageIndex}-${ch.title}`}
+                            onClick={() => setPageIdx(ch.startPageIndex)}
+                            style={{
+                              cursor: "pointer",
+                              padding: "7px 9px",
+                              borderRadius: 6,
+                              fontSize: 12.5,
+                              fontFamily: SERIF_FONT,
+                              background: active ? theme.pageBg : "transparent",
+                              color: active ? theme.text : theme.muted,
+                              fontWeight: active ? 600 : 400,
+                              border: active ? `1px solid ${theme.border}` : "1px solid transparent",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {simplifyMode ? convertToSimplified(ch.title) : ch.title}
+                            </span>
+                            <span style={{ fontSize: 11, opacity: 0.7, flexShrink: 0 }}>P.{ch.startPageIndex + 1}</span>
+                          </div>
+                        );
+                      })}
+                    </Space>
+                  </div>
                 </div>
               )}
 
@@ -1604,8 +1820,7 @@ export default function MedicalKnowledgePage() {
                 {readerDoc?.evidenceLevel} · 索书号 {readerDoc?.docNo}
               </span>
               <span>
-                当前进度：第 {pageIdx + 1}
-                {rightPage ? `–${pageIdx + 2}` : ""} 页 / 共 {bookPages.length} 页（{progressPct}%） · 支持 鼠标右击 / 向左滑动 / 方向键 ← → 翻页
+                共 {bookPages.length} 页 · 阅读进度 {progressPct}% · 支持 鼠标右击 / 向左滑动 / 方向键 ← → 翻页
               </span>
             </div>
           )}

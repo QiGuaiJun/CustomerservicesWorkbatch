@@ -16,7 +16,7 @@ import {
   Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { PlusOutlined } from "@ant-design/icons";
+import { DownloadOutlined, PlusOutlined } from "@ant-design/icons";
 import { CATEGORIES, QA_STATUS_LABEL, type ProductItem, type QaItem, type QaStatus } from "@csw/shared";
 import { api, type QaStats } from "@/features/api/client";
 
@@ -57,6 +57,7 @@ export default function QaPage() {
   const [rejectTarget, setRejectTarget] = useState<QaItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [form] = Form.useForm<QaFormValues>();
 
   const load = useCallback(async () => {
@@ -149,6 +150,39 @@ export default function QaPage() {
       await load();
     } catch (err) {
       message.error(err instanceof Error ? err.message : "操作失败");
+    }
+  };
+
+  const exportQaCsv = async () => {
+    setExporting(true);
+    try {
+      const params = new URLSearchParams();
+      if (keyword.trim()) params.set("keyword", keyword.trim());
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (categoryFilter !== "all") params.set("category", categoryFilter);
+      const qs = params.toString();
+      const resp = await fetch(`/api/qa/export${qs ? `?${qs}` : ""}`, { credentials: "include" });
+      if (!resp.ok) {
+        const text = await resp.text();
+        throw new Error(text || `导出失败 (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get("content-disposition") ?? "";
+      const utf8Match = cd.match(/filename\*=UTF-8''([^;]+)/i);
+      const filename = utf8Match ? decodeURIComponent(utf8Match[1]) : "森山QA知识库.csv";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      message.success(`已导出 ${rows.length} 条 QA 到 ${filename}（可直接用 Excel / WPS 打开）`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "导出 QA 失败");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -257,9 +291,14 @@ export default function QaPage() {
         size="small"
         title="QA 列表"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新增 QA
-          </Button>
+          <Space>
+            <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportQaCsv()}>
+              一键导出下载
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              新增 QA
+            </Button>
+          </Space>
         }
         styles={{ body: { padding: 0 } }}
       >

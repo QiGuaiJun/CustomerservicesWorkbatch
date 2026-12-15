@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, App, Button, Card, Col, Descriptions, Row, Space, Statistic, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { CloudDownloadOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, DownloadOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { api, type BackupInfo, type ExchangeStatus, type ExportResult } from "@/features/api/client";
 import ImportPanel from "@/components/ImportPanel";
 
@@ -44,6 +44,7 @@ export default function DataCenterPage() {
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [downloadingQa, setDownloadingQa] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
 
   const load = useCallback(async () => {
@@ -75,6 +76,31 @@ export default function DataCenterPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const downloadQaCsv = async () => {
+    setDownloadingQa(true);
+    try {
+      const resp = await fetch("/api/qa/export", { credentials: "include" });
+      if (!resp.ok) throw new Error(`下载失败 (${resp.status})`);
+      const blob = await resp.blob();
+      const cd = resp.headers.get("content-disposition") ?? "";
+      const utf8Match = cd.match(/filename\*=UTF-8''([^;]+)/i);
+      const filename = utf8Match ? decodeURIComponent(utf8Match[1]) : "森山QA知识库.csv";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      message.success(`已下载 ${filename}`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "下载 QA 失败");
+    } finally {
+      setDownloadingQa(false);
+    }
+  };
 
   const doExport = async () => {
     setExporting(true);
@@ -144,6 +170,9 @@ export default function DataCenterPage() {
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
               刷新
             </Button>
+            <Button size="small" icon={<DownloadOutlined />} loading={downloadingQa} onClick={() => void downloadQaCsv()}>
+              直接下载 QA 表格
+            </Button>
             <Button
               type="primary"
               size="small"
@@ -191,7 +220,24 @@ export default function DataCenterPage() {
           <Table
             rowKey="name"
             size="small"
-            columns={fileColumns}
+            columns={[
+              ...fileColumns,
+              {
+                title: "操作",
+                width: 96,
+                render: (_: unknown, row: ExportResult["files"][number]) => (
+                  <Button
+                    size="small"
+                    type="link"
+                    icon={<DownloadOutlined />}
+                    style={{ padding: 0 }}
+                    href={`/api/exchange/download/${encodeURIComponent(result.packageId)}/${encodeURIComponent(row.name)}`}
+                  >
+                    下载
+                  </Button>
+                ),
+              },
+            ]}
             dataSource={result.files}
             pagination={false}
           />
