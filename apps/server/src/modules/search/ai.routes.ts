@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
+import type { SearchHit } from "@csw/shared";
 import { generateAnswer, generateGeneralAnswer, isNonBusinessQuery, rewriteAnswerTone } from "./generate";
-import { isReliable, recordAdopt, searchKnowledge } from "./search.service";
+import { isReliable, recordAdopt, searchKnowledgeRaw } from "./search.service";
+import { rerankDocHits, rerankQaHits, understandQuery } from "./rerank";
 import { getProductsByIds, searchProductsByQuery } from "../product/product.repo";
 import { searchDocChunks } from "../knowledge/knowledge.repo";
 
@@ -35,17 +37,66 @@ const adoptSchema = z.object({
   consultationNo: z.string().optional(),
 });
 
+function mergeCandidates(primary: SearchHit[], secondary: SearchHit[], max = 8): SearchHit[] {
+  const byId = new Map<string, SearchHit>();
+  for (const h of [...primary, ...secondary]) {
+    const prev = byId.get(h.qa.id);
+    if (!prev || h.score > prev.score) {
+      byId.set(h.qa.id, h);
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.score - a.score).slice(0, max);
+}
+
 aiRoutes.post("/search", async (req, res, next) => {
   try {
     const { query, history, naturalMedical } = searchSchema.parse(req.body);
-    const hits = await searchKnowledge(query);
-    const nonBiz = isNonBusinessQuery(query) && !isReliable(hits);
-    const docHits = nonBiz ? [] : searchDocChunks({ query, docKind: "all", limit: 4, minScore: 0.4 });
+    const nonBizRaw = isNonBusinessQuery(query);
+
+    // 第一阶段：静默理解用户真实诉求与检索扩写词
+    const understood = nonBizRaw
+      ? { intent: query, product: "", rewrittenQuery: query, isPrivateContact: false }
+      : await understandQuery(query);
+
+    // 粗召回：原问 + 诉求扩写问双路召回，确保真正回答诉求的 QA 进入候选池
+    const rawPrimary = await searchKnowledgeRaw(query, 10);
+    const rawExpanded =
+      understood.rewrittenQuery && understood.rewrittenQuery !== query
+        ? await searchKnowledgeRaw(understood.rewrittenQuery, 10)
+        : [];
+    const mergedCandidates = mergeCandidates(rawPrimary, rawExpanded, 12);
+
+    // 第二阶段：按真实诉求逐条精排打分，直接过滤 < 60% 的跑题条目
+    const { hits } = nonBizRaw
+      ? { hits: [] as SearchHit[] }
+      : await rerankQaHits(query, understood, mergedCandidates, 5);
+
+    const nonBiz = nonBizRaw && !isReliable(hits);
+    const rawDocPrimary = nonBiz ? [] : searchDocChunks({ query, docKind: "all", limit: 4, minScore: 0.4 });
+    const rawDocByProduct =
+      !nonBiz && understood.product
+        ? searchDocChunks({ query: understood.product, docKind: "all", limit: 4, minScore: 0.4 })
+        : [];
+    const docByKey = new Map<string, (typeof rawDocPrimary)[number]>();
+    for (const d of [...rawDocPrimary, ...rawDocByProduct]) {
+      const k = `${d.docNo}:${d.sectionPath}:${d.pageNo ?? 0}`;
+      const prev = docByKey.get(k);
+      if (!prev || d.score > prev.score) docByKey.set(k, d);
+    }
+    const mergedRawDocs = [...docByKey.values()].sort((a, b) => b.score - a.score).slice(0, 4);
+    const docHits = nonBiz ? [] : await rerankDocHits(query, understood, mergedRawDocs);
+
+    // 仅当有真实 QA/资料命中或明确问及具体产品（非联系方式未命中）时才展示关联商品，避免未命中时误导
+    const hasEvidence = hits.length > 0 || docHits.length > 0;
     const productIds = hits
       .map((h) => h.qa.relatedProductId)
       .filter((id): id is string => Boolean(id));
-    const boundProducts = getProductsByIds(productIds);
-    const queriedProducts = nonBiz ? [] : searchProductsByQuery(query, 4);
+    const boundProducts = hasEvidence ? getProductsByIds(productIds) : [];
+    const productSearchText = understood.product || query;
+    const queriedProducts =
+      !nonBiz && !understood.isPrivateContact && (hasEvidence || Boolean(understood.product))
+        ? searchProductsByQuery(productSearchText, 4)
+        : [];
     const seen = new Set(boundProducts.map((p) => p.youzanProductId));
     const relatedProducts = [
       ...boundProducts,
@@ -54,10 +105,11 @@ aiRoutes.post("/search", async (req, res, next) => {
 
     const answer = await generateAnswer(query, hits, {
       docHits,
-      products: queriedProducts,
+      products: hasEvidence ? queriedProducts : [],
       history,
       naturalMedical: naturalMedical ?? true,
-      autoGeneralFallback: true,
+      // 严格「未命中即留白」：未命中时不自动生成通用 AI 猜测，仅由客服按需手动点击
+      autoGeneralFallback: false,
     });
     res.json({ query, hits, answer, relatedProducts, docHits });
   } catch (err) {

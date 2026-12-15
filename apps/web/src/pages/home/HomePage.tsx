@@ -46,13 +46,12 @@ const columns: ColumnsType<ConsultationItem> = [
 function MetricCard({
   title,
   value,
-  note,
   accent,
   valueColor,
 }: {
   title: string;
   value: number;
-  note: string;
+  note?: string;
   accent: string;
   valueColor?: string;
 }) {
@@ -72,7 +71,6 @@ function MetricCard({
           fontVariantNumeric: "tabular-nums",
         }}
       />
-      <div style={{ fontSize: 11.5, color: "var(--color-stone)", marginTop: 6 }}>{note}</div>
     </Card>
   );
 }
@@ -128,7 +126,17 @@ export default function HomePage() {
         }}
       >
         <div>
-          <div style={{ fontSize: 15.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+          <h2
+            style={{
+              fontSize: 17,
+              fontWeight: 600,
+              margin: 0,
+              color: "#FFFFFF",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
             <span
               style={{
                 width: 8,
@@ -138,11 +146,8 @@ export default function HomePage() {
                 display: "inline-block",
               }}
             />
-            今日工作概览（{overview.today}）
-          </div>
-          <div style={{ fontSize: 12, color: "var(--color-on-dark-muted)", marginTop: 4 }}>
-            本地 SQLite 实时工作副本 · 待处理咨询不计入解决率分母
-          </div>
+            今日工作概览 · {overview.today}
+          </h2>
         </div>
         <Space wrap size={10}>
           <Button

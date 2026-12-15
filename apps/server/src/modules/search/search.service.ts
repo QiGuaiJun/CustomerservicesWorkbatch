@@ -73,6 +73,40 @@ function loadIndex(): KnowledgeIndex {
   return { rows, corpus };
 }
 
+export async function searchKnowledgeRaw(query: string, limit = 8): Promise<SearchHit[]> {
+  if (!query.trim()) return [];
+  const { rows, corpus } = loadIndex();
+  if (rows.length === 0) return [];
+
+  const charScores = new Map<string, { score: number; matchedOn: SearchHit["matchedOn"] }>();
+  for (const qa of rows) {
+    const scored = scoreOne(query, qa, corpus);
+    charScores.set(qa.id, { score: scored.score, matchedOn: scored.matchedOn });
+  }
+
+  const vectorHits = await searchByVector(query).catch((err: unknown) => {
+    console.warn("[search] 向量召回不可用，回退字符匹配:", err instanceof Error ? err.message : err);
+    return null;
+  });
+
+  return rows
+    .map((qa): SearchHit => {
+      const char = charScores.get(qa.id) ?? { score: 0, matchedOn: "answer" as const };
+      if (!vectorHits) {
+        return { qa, score: char.score, matchedOn: char.matchedOn, vectorScore: 0 };
+      }
+
+      const vectorScore = vectorHits.get(qa.id)?.score ?? 0;
+      const score = VECTOR_WEIGHT * vectorScore + (1 - VECTOR_WEIGHT) * char.score;
+      const matchedOn: SearchHit["matchedOn"] =
+        char.score < 0.25 && vectorScore >= 0.6 ? "vector" : char.matchedOn;
+
+      return { qa, score, matchedOn, vectorScore: Number(vectorScore.toFixed(4)) };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
 export async function searchKnowledge(query: string, limit = 5): Promise<SearchHit[]> {
   if (!query.trim()) return [];
   const { rows, corpus } = loadIndex();

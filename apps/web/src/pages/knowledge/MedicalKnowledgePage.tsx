@@ -62,7 +62,7 @@ const STATUS_COLOR: Record<DocReviewStatus, string> = {
   disabled: "default",
 };
 
-const SERIF_FONT = '"Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif';
+const SERIF_FONT = "var(--font-serif)";
 
 const SHELF_META: Record<MedicalDocType, { code: string; subtitle: string }> = {
   医学书籍: { code: "A架", subtitle: "中医经典 · 基础理论与本草典籍" },
@@ -1067,11 +1067,7 @@ export default function MedicalKnowledgePage() {
               <Typography.Title level={4} style={{ margin: 0, color: "#231d16", fontFamily: SERIF_FONT }}>
                 医药学习图书馆
               </Typography.Title>
-              <span style={{ fontSize: 12, color: "#8c7a64" }}>外部权威典籍 · 团队学习参考书库</span>
             </Space>
-            <div style={{ fontSize: 13, color: "#6e6254", marginTop: 6 }}>
-              按学科分架摆放外部中医经典、本草药典、现代营养学与慢病指南；点击书脊进入沉浸式电子书阅读。
-            </div>
           </div>
 
           <Space size={20} align="center">

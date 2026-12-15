@@ -38,7 +38,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           borderRadius: 8,
           fontSize: 14,
           fontFamily:
-            '"Euclid Circular A", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
+            '"Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          fontFamilyCode: '"JetBrains Mono", "Cascadia Mono", "Source Code Pro", Consolas, monospace',
         },
         components: {
           Layout: {

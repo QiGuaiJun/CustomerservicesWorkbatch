@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   App,
@@ -21,6 +21,7 @@ import {
 import {
   CheckCircleOutlined,
   CopyOutlined,
+  EditOutlined,
   LinkOutlined,
   PlusCircleOutlined,
   ReloadOutlined,
@@ -131,6 +132,78 @@ interface ChatTurn {
 
 const DEFAULT_CHANNEL_KEY = "csw_ask_channel_v1";
 
+const CAUTION_HIGHLIGHT_RE =
+  /(不建议服用|切勿食用|请勿服用|不要服用|暂停服用|严禁|咨询(?:专业)?(?:医生|医师|药师)|遵医嘱|禁忌)/;
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildHighlightRegex(queryText: string): RegExp {
+  const queryTerms = queryText
+    .replace(/[？?！!。，,、；;：:（）()【】\[\]\s]+/g, " ")
+    .split(" ")
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && !/^(怎么|什么|可以|能不|是否|请问|你好|多少|吗|呢|的)$/.test(w))
+    .slice(0, 6)
+    .map(escapeRegExp);
+
+  const patterns = [
+    "森山牌?铁皮枫斗(?:冲剂|胶囊|颗粒|口服液)",
+    "国草牌?森山?铁皮石斛白芍饮",
+    "破壁灵芝孢子粉|灵芝孢子粉|葆真片|铁皮枫斗(?:冲剂|胶囊|颗粒)?|铁皮石斛",
+    "(?:每日|每天|早晚各?)\\s*\\d+[-~～]?\\d*\\s*[次包粒袋瓶盒克g]",
+    "早晚各[一二两12]包|每次\\s*\\d+[-~～]?\\d*\\s*[包粒袋克g]",
+    "\\d+[-~～]?\\d*\\s*(?:℃|摄氏度|度|ml|ML|毫升|mg|g|克|小时|分钟|天|个月|年)(?:左右|以上)?",
+    "饭前(?:半小时)?(?:服用|吃)?|饭后(?:半小时)?(?:服用|吃)?|睡前(?:半小时)?(?:服用|吃)?|空腹(?:服用|吃)?",
+    "不建议服用|切勿食用|请勿服用|不要服用|暂停服用|咨询(?:专业)?(?:医生|医师|药师)|遵医嘱",
+    ...queryTerms,
+  ];
+  return new RegExp(`(${patterns.join("|")})`, "gi");
+}
+
+function renderHighlightedText(text: string, queryText: string, exactFull = false): ReactNode {
+  if (!text) return null;
+  if (exactFull) {
+    return (
+      <mark
+        style={{
+          background: "#D1FAE5",
+          color: "#001E2B",
+          padding: "2px 6px",
+          borderRadius: 4,
+          fontWeight: 500,
+        }}
+      >
+        {text}
+      </mark>
+    );
+  }
+  const re = buildHighlightRegex(queryText);
+  const parts = text.split(re);
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (idx % 2 === 1) {
+      const isCaution = CAUTION_HIGHLIGHT_RE.test(part);
+      return (
+        <mark
+          key={idx}
+          style={{
+            background: isCaution ? "#FEF3C7" : "#D1FAE5",
+            color: isCaution ? "#7A4208" : "#004D36",
+            padding: "1px 4px",
+            borderRadius: 4,
+            fontWeight: 600,
+          }}
+        >
+          {part}
+        </mark>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 export default function AskPage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
@@ -141,13 +214,14 @@ export default function AskPage() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
   const [draftAnswer, setDraftAnswer] = useState("");
+  const [editingDraft, setEditingDraft] = useState(false);
   const [relatedProducts, setRelatedProducts] = useState<ProductItem[]>([]);
   const [docHits, setDocHits] = useState<DocSearchHit[]>([]);
   const autoRan = useRef(false);
 
   // 多轮会话上下文 + 人群禁忌标记
   const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [carryContext, setCarryContext] = useState(true);
+  const [carryContext, setCarryContext] = useState(false);
   const [selectedCrowds, setSelectedCrowds] = useState<string[]>([]);
 
   // 语气改写
@@ -198,10 +272,6 @@ export default function AskPage() {
     const parts: string[] = [];
     if (activeCrowdObjs.length > 0) {
       parts.push(activeCrowdObjs.map((t) => t.queryHint).join(" "));
-    }
-    const lastUserTurn = [...turns].reverse().find((t) => t.role === "user");
-    if (carryContext && lastUserTurn && raw.length <= 18 && lastUserTurn.content !== raw) {
-      parts.push(lastUserTurn.content.slice(0, 28));
     }
     parts.push(raw.trim());
     return parts.join(" ").trim();
@@ -259,6 +329,7 @@ export default function AskPage() {
     setLoading(true);
     setSearched(true);
     setLastLoggedNo(null);
+    setEditingDraft(false);
     try {
       const res = await api.search(effectiveQ, { history: historyPayload, naturalMedical: true });
       setHits(res.hits);
@@ -654,11 +725,31 @@ export default function AskPage() {
                     四库联动
                   </Tag>
                 )}
-                {hits[0] && (
-                  <Tag color="success" style={{ marginInlineEnd: 0 }}>
-                    主匹配 {Math.round(hits[0].score * 100)}%
-                  </Tag>
-                )}
+                {(() => {
+                  const topScore = hits[0]?.score ?? docHits[0]?.score;
+                  if (topScore === undefined || answer.mode === "rejected") return null;
+                  const pct = Math.round(topScore * 100);
+                  if (pct >= 100) {
+                    return (
+                      <Tag
+                        style={{
+                          marginInlineEnd: 0,
+                          background: "var(--color-brand-green)",
+                          color: "var(--color-brand-teal-deep)",
+                          borderColor: "var(--color-primary-deep)",
+                          fontWeight: 700,
+                        }}
+                      >
+                        100% 精准命中
+                      </Tag>
+                    );
+                  }
+                  return (
+                    <Tag color="success" style={{ marginInlineEnd: 0, fontWeight: 600 }}>
+                      匹配度 {pct}%
+                    </Tag>
+                  );
+                })()}
                 <span style={{ fontSize: 12, color: "var(--color-stone)", fontFamily: "var(--font-code-md)" }}>
                   {answer.provider ? answer.provider : "0 Token"}
                 </span>
@@ -680,6 +771,13 @@ export default function AskPage() {
                     onClick={() => void handleQuickCopyAndLog()}
                   >
                     复制并记咨询
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<EditOutlined />}
+                    onClick={() => setEditingDraft((v) => !v)}
+                  >
+                    {editingDraft ? "完成编辑" : "编辑"}
                   </Button>
                   <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(draftAnswer, "参考回复")}>
                     仅复制
@@ -739,18 +837,56 @@ export default function AskPage() {
               </>
             ) : (
               <>
-                <Input.TextArea
-                  value={draftAnswer}
-                  onChange={(e) => setDraftAnswer(e.target.value)}
-                  autoSize={{ minRows: 3, maxRows: 10 }}
-                  style={{
-                    fontSize: 14.5,
-                    lineHeight: 1.8,
-                    background: "var(--color-surface)",
-                    color: "var(--color-ink)",
-                    borderColor: "var(--color-hairline)",
-                  }}
-                />
+                {editingDraft ? (
+                  <Input.TextArea
+                    value={draftAnswer}
+                    onChange={(e) => setDraftAnswer(e.target.value)}
+                    autoSize={{ minRows: 3, maxRows: 10 }}
+                    style={{
+                      fontSize: 14.5,
+                      lineHeight: 1.8,
+                      background:
+                        hits[0] && Math.round(hits[0].score * 100) >= 100 ? "#ECFDF3" : "var(--color-surface)",
+                      color: "var(--color-ink)",
+                      borderColor:
+                        hits[0] && Math.round(hits[0].score * 100) >= 100
+                          ? "var(--color-brand-green-mid)"
+                          : "var(--color-hairline)",
+                      borderWidth: hits[0] && Math.round(hits[0].score * 100) >= 100 ? 1.5 : 1,
+                      boxShadow:
+                        hits[0] && Math.round(hits[0].score * 100) >= 100
+                          ? "inset 4px 0 0 var(--color-brand-green)"
+                          : undefined,
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      fontSize: 14.5,
+                      lineHeight: 1.85,
+                      padding: "12px 14px",
+                      borderRadius: 8,
+                      whiteSpace: "pre-wrap",
+                      background:
+                        hits[0] && Math.round(hits[0].score * 100) >= 100 ? "#ECFDF3" : "var(--color-surface)",
+                      color: "var(--color-ink)",
+                      border:
+                        hits[0] && Math.round(hits[0].score * 100) >= 100
+                          ? "1.5px solid var(--color-brand-green-mid)"
+                          : "1px solid var(--color-hairline)",
+                      boxShadow:
+                        hits[0] && Math.round(hits[0].score * 100) >= 100
+                          ? "inset 4px 0 0 var(--color-brand-green)"
+                          : undefined,
+                    }}
+                  >
+                    {renderHighlightedText(
+                      draftAnswer,
+                      query,
+                      Boolean(hits[0] && Math.round(hits[0].score * 100) >= 100),
+                    )}
+                  </div>
+                )}
                 {lastLoggedNo && (
                   <div style={{ fontSize: 12, color: "var(--color-brand-green-dark)", marginTop: 8 }}>
                     ✓ 已自动记入咨询记录 <strong>{lastLoggedNo}</strong>（已解决 · {CHANNEL_LABEL[channel]}）
@@ -830,26 +966,55 @@ export default function AskPage() {
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配到已发布的 QA" />
             ) : (
               <Space direction="vertical" size={12} style={{ width: "100%" }}>
-                {hits.map((hit) => (
-                  <div key={hit.qa.id} style={{ border: "1px solid var(--color-hairline-soft)", borderRadius: 8, padding: 12 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-                      <Typography.Text strong style={{ fontSize: 14 }}>
-                        {hit.qa.question}
-                      </Typography.Text>
-                      <span
-                        style={{
-                          fontSize: 12,
-                          color: hit.score >= 0.6 ? "var(--color-brand-green-dark)" : "var(--color-semantic-warning-text)",
-                          whiteSpace: "nowrap",
-                          fontWeight: 600,
-                        }}
-                      >
-                        匹配度 {Math.round(hit.score * 100)}%
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 13, color: "var(--color-slate)", lineHeight: 1.7, margin: "6px 0 10px" }}>
-                      {hit.qa.answer}
-                    </div>
+                {hits.map((hit) => {
+                  const pct = Math.round(hit.score * 100);
+                  const isExact = pct >= 100;
+                  return (
+                    <div
+                      key={hit.qa.id}
+                      style={{
+                        border: isExact
+                          ? "1.5px solid var(--color-brand-green-mid)"
+                          : "1px solid var(--color-hairline-soft)",
+                        background: isExact ? "#F4FDF8" : "transparent",
+                        boxShadow: isExact ? "inset 4px 0 0 var(--color-brand-green)" : undefined,
+                        borderRadius: 8,
+                        padding: 12,
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
+                        <Typography.Text strong style={{ fontSize: 14 }}>
+                          {renderHighlightedText(hit.qa.question, query)}
+                        </Typography.Text>
+                        {isExact ? (
+                          <Tag
+                            style={{
+                              marginInlineEnd: 0,
+                              background: "var(--color-brand-green)",
+                              color: "var(--color-brand-teal-deep)",
+                              borderColor: "var(--color-primary-deep)",
+                              fontWeight: 700,
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            100% 精准命中
+                          </Tag>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: 12,
+                              color: hit.score >= 0.6 ? "var(--color-brand-green-dark)" : "var(--color-semantic-warning-text)",
+                              whiteSpace: "nowrap",
+                              fontWeight: 600,
+                            }}
+                          >
+                            匹配度 {pct}%
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 13, color: "var(--color-slate)", lineHeight: 1.75, margin: "6px 0 10px" }}>
+                        {renderHighlightedText(hit.qa.answer, query, isExact)}
+                      </div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                       <Space size={6} wrap>
                         <Tag style={{ marginInlineEnd: 0 }}>{hit.qa.category}</Tag>
@@ -874,7 +1039,8 @@ export default function AskPage() {
                       </Space>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </Space>
             )}
           </Card>

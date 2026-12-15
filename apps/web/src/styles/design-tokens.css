@@ -36,10 +36,12 @@
   --color-on-dark: #ffffff;
   --color-on-dark-muted: #c8d5df;
 
-  /* Font families */
-  --font-sans: "Euclid Circular A", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
-    "Hiragino Sans GB", sans-serif;
-  --font-code-md: "Source Code Pro", "JetBrains Mono", Consolas, monospace;
+  /* Bilingual Font Families: Serif for headings (lining figures on fallback), Sans for body, Mono for codes */
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Cambria", "STSong", "Times New Roman", "SimSun",
+    serif;
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "Hiragino Sans GB", sans-serif;
+  --font-code-md: "JetBrains Mono", "Cascadia Mono", "Source Code Pro", Consolas, monospace;
 
   /* Radius */
   --radius-xs: 4px;

@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { Alert, Button, Form, Input, Typography } from "antd";
+import { Alert, Button, Form, Input } from "antd";
 import { CheckCircleFilled, LockOutlined, UserOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
-import { AGENT_ROLE_LABEL } from "@csw/shared";
 import { useAuth } from "@/features/auth/AuthContext";
 
 interface LoginValues {
@@ -11,9 +10,9 @@ interface LoginValues {
 }
 
 const HIGHLIGHTS = [
-  "四库联动检索：标准 QA、产品说明书、商品目录与医药图书馆秒级溯源",
-  "医药安全红线：特殊人群与用药问题自动锁定原文摘录，零幻觉承诺",
-  "全链路运营闭环：商品推荐追踪、1:1 下钻数据分析与六维 AI 质检",
+  "四库联动检索：QA、说明书、商品与医药典籍",
+  "医药安全红线：特殊人群自动锁定原文摘录",
+  "运营闭环：商品推荐、数据分析与 AI 质检",
 ];
 
 export default function LoginPage() {
@@ -94,29 +93,25 @@ export default function LoginPage() {
             >
               森
             </div>
-            <div>
-              <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: 0.3 }}>客服智能工作台</div>
-              <div style={{ fontSize: 12, color: "var(--color-on-dark-muted)" }}>知识驱动 · 医药健康内网部署</div>
+            <div className="csw-heading" style={{ fontSize: 17, fontWeight: 600, color: "#FFFFFF", letterSpacing: 0.3 }}>
+              客服智能工作台
             </div>
           </div>
 
           <h1
             style={{
               fontSize: 32,
-              lineHeight: 1.28,
-              fontWeight: 600,
-              margin: "0 0 16px",
+              lineHeight: 1.32,
+              fontWeight: 700,
+              margin: "0 0 28px",
               color: "#FFFFFF",
-              letterSpacing: -0.5,
+              letterSpacing: 0.2,
             }}
           >
             有据可查的
             <br />
             <span style={{ color: "var(--color-brand-green)" }}>医药健康</span> 客服协同中枢
           </h1>
-          <p style={{ fontSize: 14, lineHeight: 1.7, color: "var(--color-on-dark-muted)", marginBottom: 32 }}>
-            以已审核标准 QA、官方产品说明书与医药典籍为底座，帮助客服团队更快给出准确、合规、可溯源的客户回复。
-          </p>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {HIGHLIGHTS.map((item) => (
@@ -154,11 +149,8 @@ export default function LoginPage() {
         }}
       >
         <div style={{ width: "100%", maxWidth: 400 }}>
-          <div style={{ marginBottom: 24 }}>
-            <div style={{ fontSize: 24, fontWeight: 600, color: "var(--color-ink)", marginBottom: 6 }}>欢迎登录</div>
-            <Typography.Paragraph style={{ fontSize: 13.5, color: "var(--color-steel)", margin: 0 }}>
-              {AGENT_ROLE_LABEL.agent}与{AGENT_ROLE_LABEL.manager}使用各自工号登录，审核与系统配置仅管理人员可用。
-            </Typography.Paragraph>
+          <div style={{ marginBottom: 20 }}>
+            <h2 style={{ fontSize: 24, fontWeight: 700, color: "var(--color-ink)", margin: 0 }}>账号登录</h2>
           </div>
 
           <div

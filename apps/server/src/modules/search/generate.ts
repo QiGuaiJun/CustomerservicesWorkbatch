@@ -179,11 +179,12 @@ export interface ExtraKnowledgeContext {
   autoGeneralFallback?: boolean;
 }
 
-const MEDICAL_NATURAL_PROMPT = `你是森山医药健康电商的金牌资深客服。请严格依据下方「已审核知识原文」回答客户问题，做到既有温度又守红线：
-1. 必须以温和、共情、清晰易读的真人客服口吻组织回复（可适当分点），不要机械照抄“以上为原文摘录”。
-2. 严守医药安全红线：绝不编造原文之外的功效、剂量、疗程或治愈承诺；严禁建议停药或替代医院诊疗。
-3. 涉及孕妇、哺乳期、儿童、糖尿病/高血压等慢病或用药人群时，必须明确提醒以产品说明书与专业医师意见为准。
-4. 直接输出可直接发给客户的中文回复正文，不要输出 JSON 或 markdown 标题。`;
+const MEDICAL_NATURAL_PROMPT = `你是森山医药健康电商的金牌资深客服。请严格依据下方「已审核知识原文」回答本次的【当前客户问题】，做到既有温度又守红线：
+1. 只回答本次【当前客户问题】，严禁回答历史对话中的旧问题。
+2. 必须以温和、共情、清晰易读的真人客服口吻组织回复（可适当分点），不要机械照抄“以上为原文摘录”。
+3. 严守医药安全红线：绝不编造原文之外的功效、剂量、疗程、电话号码（如 123456789）或治愈承诺；严禁建议停药或替代医院诊疗。
+4. 涉及孕妇、哺乳期、儿童、糖尿病/高血压等慢病或用药人群时，必须明确提醒以产品说明书与专业医师意见为准。
+5. 直接输出可直接发给客户的中文回复正文，严禁输出 JSON、markdown 标题或《资料1》《商品1》等内部编号标记。`;
 
 const REWRITE_TONE_PROMPTS: Record<"friendly" | "concise" | "professional", string> = {
   friendly: "把下面这段客服回复改写得更亲切、温暖、有同理心，像熟悉的金牌客服在微信里耐心解答；不得增加原文没有的功效承诺或剂量，医药提醒必须保留。",
@@ -242,20 +243,49 @@ export function isNonBusinessQuery(query: string): boolean {
   return NON_BUSINESS_QUERY.test(query.trim());
 }
 
-const EXTRA_KNOWLEDGE_PROMPT = `你是医药健康类电商的客服助理。当前未命中标准 QA，请严格依据下方「内部参考资料（产品说明书/医药书库/商品目录）」回答客户问题：
-1. 只依据给定资料作答，不得编造资料之外的功效、剂量、价格或链接。
-2. 回答末尾或行文中自然说明依据来源（例如《说明书名》或商品名称）。
+const EXTRA_KNOWLEDGE_PROMPT = `你是医药健康类电商的客服助理。请严格依据下方「内部参考资料」回答本次的【当前客户问题】：
+1. 只回答本次【当前客户问题】，严禁回答历史对话中的旧问题。
+2. 只依据给定资料作答，严禁编造资料之外的电话号码（如 123456789）、微信号、功效、剂量、价格或链接；资料未提及的内容不要猜。
 3. 若涉及特殊人群（孕妇、儿童、慢病患者等）或用药问题，必须提醒以说明书与医师意见为准。
-4. 直接输出自然、清晰的中文回复正文即可，不要输出 JSON 或 markdown 代码块。`;
+4. 直接输出可直接复制发给客户的自然中文回复正文，严禁输出 [资料1]、《资料3》、《商品1》等内部编号标记，不要输出 JSON 或 markdown 代码块。`;
 
-const GENERAL_AI_SYSTEM_PROMPT = `你是医药健康电商客服的内部参考顾问。当前问题在企业内部知识库（标准 QA、产品说明书、商品目录、医药图书馆）中均未查到直接记录，客服正在主动请求你的通用参考意见。
+const GENERAL_AI_SYSTEM_PROMPT = `你是医药健康电商客服的内部参考顾问。当前问题在企业内部知识库（标准 QA、产品说明书、商品目录、医药图书馆）中均未查到直接记录，客服正在请求你的通用参考意见。
 请严格遵守：
-1. 若问题属于非客服业务或实时外部信息（如明天天气、股票、新闻、闲聊等），请直接礼貌说明“这属于实时信息或非客服业务范围，系统无法查询”，并给出简短的礼貌引导话术，不要编造事实。
-2. 若问题属于医药健康、营养养生、中医常识等延伸咨询，请基于通用专业常识给出客观、谨慎的参考思路：
+1. 只回答本次【当前客户问题】，严禁回答历史对话中的旧问题，严禁编造企业内部电话号码（如 123456789 / 400-xxx）、微信号、价格或订单信息；若客户问企业专属联系方式/售后信息而库中无记录，请提示客服核实企业官方联系方式后回复。
+2. 若问题属于非客服业务或实时外部信息（如明天天气、股票、新闻、闲聊等），请直接礼貌说明“这属于实时信息或非客服业务范围，系统无法查询”，并给出简短的礼貌引导话术，不要编造事实。
+3. 若问题属于医药健康、营养养生、中医常识等延伸咨询，请基于通用专业常识给出客观、谨慎的参考思路：
    - 严禁承诺疗效、根治、包治百病；
    - 严禁建议停药或替代正规医院诊疗；
    - 涉及孕妇、哺乳期、儿童、慢病或用药人群时，必须提醒咨询专业医师/药师。
-3. 回答简洁清晰，便于客服审阅后参考使用。`;
+4. 回答简洁清晰，便于客服审阅后参考使用。`;
+
+const FAKE_PHONE_RE = /(?:1234567890?|12345678|13800138000|400[- ]?xxx[- ]?xxxx|400[- ]?123[- ]?4567)/i;
+
+/**
+ * 清理模型回复中可能泄漏的内部编号标记（如《资料3》《商品1》）与无依据编造的占位电话号码。
+ */
+export function sanitizeCustomerReply(text: string, sourceContext = ""): string {
+  let out = text
+    .replace(/[《【\[]\s*(?:资料|商品|片段|已审QA)\s*\d+\s*[》】\]]/g, "")
+    .replace(/[ \t]{2,}/g, " ");
+
+  if (FAKE_PHONE_RE.test(out) && !FAKE_PHONE_RE.test(sourceContext)) {
+    out = out
+      .split(/\r?\n/)
+      .filter((line) => !FAKE_PHONE_RE.test(line))
+      .join("\n");
+  }
+
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function formatHistoryContext(history: ChatMessage[]): string {
+  if (history.length === 0) return "";
+  const lines = history
+    .slice(-4)
+    .map((m) => `${m.role === "user" ? "客户曾问" : "客服曾答"}：${m.content.slice(0, 120)}`);
+  return `（以下仅为此前对话背景，仅当当前问题明显指代上文时参考；若当前问题是独立新问题请完全忽略，严禁回答旧问题）\n${lines.join("\n")}\n\n`;
+}
 
 function buildExtraExcerpt(docHits: DocSearchHit[], products: ProductItem[], medical: boolean, note: string): AnswerResult {
   const parts: string[] = [];
@@ -308,28 +338,31 @@ async function generateFromExtraKnowledge(
   }
 
   const fragments: string[] = [];
-  docHits.slice(0, 3).forEach((d, idx) => {
+  docHits.slice(0, 3).forEach((d) => {
     const loc = d.pageNo ? `${d.sectionPath} 第${d.pageNo}页` : d.sectionPath;
-    fragments.push(`[资料${idx + 1}] 《${d.docName}》（${d.docType} / ${loc}）\n${d.content.slice(0, 500)}`);
+    fragments.push(`来源：《${d.docName}》（${d.docType} / ${loc}）\n${d.content.slice(0, 500)}`);
   });
-  products.slice(0, 3).forEach((p, idx) => {
+  products.slice(0, 3).forEach((p) => {
     fragments.push(
-      `[商品${idx + 1}] ${p.productName}（编号 ${p.youzanProductId}，分类 ${p.productCategory || "未分类"}，规格 ${p.spec || "标准"}，价格 ¥${p.price}）\n卖点/用法：${p.highlights || "无"}`,
+      `商品：${p.productName}（规格 ${p.spec || "标准"}，参考价 ¥${p.price}）\n卖点/用法：${p.highlights || "无"}`,
     );
   });
 
+  const sourceBundle = fragments.join("\n\n");
   const messages: ChatMessage[] = [
     { role: "system", content: medical ? MEDICAL_NATURAL_PROMPT : EXTRA_KNOWLEDGE_PROMPT },
-    ...history,
-    { role: "user", content: `客户问题：${query}\n\n内部参考资料：\n${fragments.join("\n\n")}` },
+    {
+      role: "user",
+      content: `${formatHistoryContext(history)}【当前客户问题】：${query}\n\n内部参考资料：\n${sourceBundle}`,
+    },
   ];
 
   const result = await withFailover(
     "generate",
     async (resolved) => {
       try {
-        const res = await resolved.provider.chat(messages, { temperature: 0.25 });
-        const text = res.content.trim();
+        const res = await resolved.provider.chat(messages, { temperature: 0.2 });
+        const text = sanitizeCustomerReply(res.content.trim(), sourceBundle);
         if (!text) return { ok: false as const, error: "模型返回空内容", transport: false };
         return { ok: true as const, value: { text, provider: resolved.model, usage: res.usage } };
       } catch (err) {
@@ -373,16 +406,15 @@ export async function generateGeneralAnswer(
   const medical = hasMedicalIntent(query);
   const messages: ChatMessage[] = [
     { role: "system", content: GENERAL_AI_SYSTEM_PROMPT },
-    ...history,
-    { role: "user", content: `客户问题：${query.trim()}` },
+    { role: "user", content: `${formatHistoryContext(history)}【当前客户问题】：${query.trim()}` },
   ];
 
   const result = await withFailover(
     "generate",
     async (resolved) => {
       try {
-        const res = await resolved.provider.chat(messages, { temperature: 0.3 });
-        const text = res.content.trim();
+        const res = await resolved.provider.chat(messages, { temperature: 0.25 });
+        const text = sanitizeCustomerReply(res.content.trim());
         if (!text) return { ok: false as const, error: "模型返回空内容", transport: false };
         return { ok: true as const, value: { text, provider: resolved.model, usage: res.usage } };
       } catch (err) {
@@ -479,7 +511,7 @@ export async function generateAnswer(
       medical,
       threshold: REJECT_THRESHOLD,
       citations: [],
-      text: "未在标准 QA、产品说明书、商品目录或医药图书馆中找到足够可靠的知识依据。为避免提供不准确的信息，本次不作自动回答。若为非业务/实时问题请直接礼貌引导；若为医药或产品延伸问题，可点击下方「AI 通用参考草稿」或反馈为知识缺口。",
+      text: "知识库暂未收录该问题的相关内容，为避免误导暂不自动生成答案。如需参考可点击下方「AI 通用参考草稿」，或点击「反馈知识缺口」补充至 QA 库。",
       provider: null,
       degradedReason: null,
     };
@@ -495,15 +527,14 @@ export async function generateAnswer(
         .join("\n\n");
       const medMessages: ChatMessage[] = [
         { role: "system", content: MEDICAL_NATURAL_PROMPT },
-        ...historyMsgs,
-        { role: "user", content: `客户当前问题：${query}\n\n已审核知识原文：\n${sourceText}` },
+        { role: "user", content: `${formatHistoryContext(historyMsgs)}【当前客户问题】：${query}\n\n已审核知识原文：\n${sourceText}` },
       ];
       const medRes = await withFailover(
         "generate",
         async (resolved) => {
           try {
-            const res = await resolved.provider.chat(medMessages, { temperature: 0.25 });
-            const out = res.content.trim();
+            const res = await resolved.provider.chat(medMessages, { temperature: 0.2 });
+            const out = sanitizeCustomerReply(res.content.trim(), sourceText);
             if (!out) return { ok: false as const, error: "模型返回空内容", transport: false };
             return { ok: true as const, value: { text: out, provider: resolved.model, usage: res.usage } };
           } catch (err) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, App, Button, Card, Col, Descriptions, Row, Space, Statistic, Table, Tag, Typography } from "antd";
+import { Button, Card, Col, Descriptions, Row, Space, Statistic, Table, Tag, Typography, App } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { CloudDownloadOutlined, DownloadOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { api, type BackupInfo, type ExchangeStatus, type ExportResult } from "@/features/api/client";
@@ -125,13 +125,6 @@ export default function DataCenterPage() {
 
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
-      <Alert
-        type="info"
-        showIcon
-        message="数据流向：工作台 → 导出包 → WPS 多维表格（单向）"
-        description="WPS 侧仅作查阅与留档，在其上修改不会回流到工作台。导出为全量快照，含 UTF-8 BOM，可直接导入 WPS。"
-      />
-
       <Row gutter={16}>
         <Col span={8}>
           <Card size="small">
@@ -141,7 +134,6 @@ export default function DataCenterPage() {
               valueStyle={{ fontSize: 24, color: (status?.pendingTotal ?? 0) > 0 ? "#185FA5" : "#1f2329" }}
               suffix="条"
             />
-            <div style={{ fontSize: 11, color: "#8b95a5", marginTop: 4 }}>自上次导出以来有变更的记录</div>
           </Card>
         </Col>
         <Col span={8}>
@@ -151,13 +143,11 @@ export default function DataCenterPage() {
               value={status?.lastExportAt ?? "尚未导出"}
               valueStyle={{ fontSize: 18 }}
             />
-            <div style={{ fontSize: 11, color: "#8b95a5", marginTop: 4 }}>导出后待导出数清零</div>
           </Card>
         </Col>
         <Col span={8}>
           <Card size="small">
             <Statistic title="导出目录" value="data/exchange/out/" valueStyle={{ fontSize: 18 }} />
-            <div style={{ fontSize: 11, color: "#8b95a5", marginTop: 4 }}>按包 ID 分子目录存放</div>
           </Card>
         </Col>
       </Row>

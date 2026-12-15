@@ -136,9 +136,8 @@ export default function AppLayout() {
             森
           </div>
           <div style={{ lineHeight: 1.25 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: "#FFFFFF", letterSpacing: 0.2 }}>客服智能工作台</div>
-            <div style={{ fontSize: 11, color: "var(--color-on-dark-muted)", marginTop: 2 }}>
-              知识驱动 · 医药健康
+            <div className="csw-heading" style={{ fontSize: 15, fontWeight: 600, color: "#FFFFFF", letterSpacing: 0.2 }}>
+              客服智能工作台
             </div>
           </div>
         </div>
@@ -175,7 +174,7 @@ export default function AppLayout() {
                 boxShadow: "0 0 0 3px var(--color-surface-feature)",
               }}
             />
-            <span style={{ fontSize: 15, fontWeight: 600, color: "var(--color-ink)" }}>{title}</span>
+            <h1 className="csw-page-title">{title}</h1>
           </Space>
           <Space size={16}>
             <Tag

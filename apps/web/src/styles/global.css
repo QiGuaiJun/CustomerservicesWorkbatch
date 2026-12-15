@@ -15,7 +15,56 @@ body {
   font-family: var(--font-sans);
   background: var(--color-surface);
   color: var(--color-ink);
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 双语字体规则：标题统一衬线（含中英文与数字回退），同级元素字号/字重保持一致 */
+h1,
+h2,
+h3,
+.csw-heading,
+.csw-page-title,
+.ant-typography h1,
+.ant-typography h2,
+.ant-typography h3,
+.ant-modal-title,
+.ant-drawer-title {
+  font-family: var(--font-serif) !important;
+  font-weight: 600;
+  color: var(--color-ink);
+  letter-spacing: 0.01em;
+  font-variant-numeric: lining-nums;
+}
+
+.csw-page-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.ant-card-head-title {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: 0.01em;
+  color: var(--color-ink);
+}
+
+/* 正文、控件与表格保持高可读非衬线，数字启用等宽对齐 */
+.ant-table,
+.ant-form,
+.ant-btn,
+.ant-input,
+.ant-select,
+.ant-tag,
+.ant-menu {
+  font-family: var(--font-sans);
+}
+
+.ant-statistic-content-value {
+  font-variant-numeric: tabular-nums;
 }
 
 ::-webkit-scrollbar {
