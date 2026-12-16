@@ -1,6 +1,9 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response, Router } from "express";
 import { ZodError } from "zod";
+import { projectRoot } from "./db/client";
 import { HttpError } from "./infra/http";
 import { requireAuth } from "./infra/auth";
 import { authRoutes } from "./modules/auth/auth.routes";
@@ -21,6 +24,7 @@ import { qualityRoutes } from "./modules/quality/quality.routes";
 
 export const app = express();
 
+app.set("trust proxy", 1);
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: "30mb" }));
 
@@ -48,6 +52,19 @@ protectedApi.use("/analytics", analyticsRoutes);
 protectedApi.use("/knowledge", knowledgeRoutes);
 protectedApi.use("/quality", qualityRoutes);
 app.use("/api", protectedApi);
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "not_found", message: "接口不存在" });
+});
+
+// 生产单端口托管：构建后直接由后端提供前端静态页面与 SPA 路由回退
+const webDistDir = resolve(projectRoot, "apps/web/dist");
+if (existsSync(resolve(webDistDir, "index.html"))) {
+  app.use(express.static(webDistDir, { maxAge: "1h", index: false }));
+  app.get("*", (_req, res) => {
+    res.sendFile(resolve(webDistDir, "index.html"));
+  });
+}
 
 app.use((_req, res) => {
   res.status(404).json({ error: "not_found", message: "接口不存在" });

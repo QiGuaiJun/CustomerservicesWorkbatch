@@ -1,0 +1,12 @@
+services:
+  workbench:
+    build: .
+    container_name: csw-workbench
+    restart: unless-stopped
+    ports:
+      - "5181:5181"
+    environment:
+      - NODE_ENV=production
+      - PORT=5181
+    volumes:
+      - ./data:/app/data

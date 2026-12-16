@@ -12,6 +12,7 @@
     "dev:server": "npm run dev -w @csw/server",
     "dev:web": "npm run dev -w @csw/web",
     "build": "npm run build -w @csw/web",
+    "start": "tsx apps/server/src/index.ts",
     "preview": "npm run preview -w @csw/web",
     "typecheck": "npm run typecheck -w @csw/web && npm run typecheck -w @csw/server",
     "seed": "npm run seed -w @csw/server",

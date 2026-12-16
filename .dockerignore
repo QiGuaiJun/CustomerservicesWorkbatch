@@ -1,0 +1,9 @@
+node_modules
+.git
+.npm-cache
+logs
+data/sqlite/*
+data/uploads/*
+data/exchange/out/*
+data/index/*
+apps/web/dist
