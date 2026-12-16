@@ -538,7 +538,7 @@ export default function AnalyticsPage() {
                   return (
                     <Tooltip key={t.date} title={`${t.date}：总计 ${t.total}（已解决 ${t.resolved} / 待处理 ${t.pending}）`}>
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 44 }}>
-                        <span style={{ fontSize: 11, color: "#5f6b7a", marginBottom: 2 }}>{t.total}</span>
+                        <span style={{ fontSize: 12, color: "var(--color-steel)", marginBottom: 2 }}>{t.total}</span>
                         <div
                           style={{
                             width: 24,
@@ -547,7 +547,7 @@ export default function AnalyticsPage() {
                             borderRadius: "4px 4px 0 0",
                           }}
                         />
-                        <span style={{ fontSize: 10, color: "#8b95a5", marginTop: 4 }}>{t.date.slice(5)}</span>
+                        <span style={{ fontSize: 12, color: "var(--color-stone)", marginTop: 4 }}>{t.date.slice(5)}</span>
                       </div>
                     </Tooltip>
                   );

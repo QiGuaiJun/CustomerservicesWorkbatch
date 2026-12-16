@@ -62,6 +62,7 @@ const webDistDir = resolve(projectRoot, "apps/web/dist");
 if (existsSync(resolve(webDistDir, "index.html"))) {
   app.use(express.static(webDistDir, { maxAge: "1h", index: false }));
   app.get("*", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.sendFile(resolve(webDistDir, "index.html"));
   });
 }

@@ -399,4 +399,58 @@ export function migrate(): void {
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_username ON agent(username)`);
     db.exec("PRAGMA user_version = 10");
   }
+
+  if (row.user_version < 11) {
+    const cols = db.prepare("PRAGMA table_info(agent)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "phone")) {
+      db.exec(`ALTER TABLE agent ADD COLUMN phone TEXT`);
+    }
+    if (!cols.some((c) => c.name === "avatar")) {
+      db.exec(`ALTER TABLE agent ADD COLUMN avatar TEXT`);
+    }
+    db.exec("PRAGMA user_version = 11");
+  }
+
+  /**
+   * v12：多渠道全量商品档案 + 独立推荐池 + 有赞按 ID 增量同步字段。
+   * 幂等补列，保留历史数据兼容。
+   */
+  if (row.user_version < 12) {
+    const cols = db.prepare("PRAGMA table_info(product)").all() as Array<{ name: string }>;
+    const existing = new Set(cols.map((c) => c.name));
+    const additions: Array<[string, string]> = [
+      ["sales_channel", "TEXT NOT NULL DEFAULT '云购商城'"],
+      ["sku_code", "TEXT NOT NULL DEFAULT ''"],
+      ["item_type", "TEXT NOT NULL DEFAULT '实物商品'"],
+      ["sale_state", "TEXT NOT NULL DEFAULT '销售中'"],
+      ["stock", "INTEGER NOT NULL DEFAULT 0"],
+      ["category_l1", "TEXT NOT NULL DEFAULT ''"],
+      ["category_l2", "TEXT NOT NULL DEFAULT ''"],
+      ["product_line", "TEXT NOT NULL DEFAULT ''"],
+      ["unit_spec", "TEXT NOT NULL DEFAULT ''"],
+      ["pack_qty", "TEXT NOT NULL DEFAULT ''"],
+      ["daily_dosage", "TEXT NOT NULL DEFAULT ''"],
+      ["usage_method", "TEXT NOT NULL DEFAULT ''"],
+      ["supply_days", "TEXT NOT NULL DEFAULT ''"],
+      ["unit", "TEXT NOT NULL DEFAULT ''"],
+      ["is_bundle", "INTEGER NOT NULL DEFAULT 0"],
+      ["recommend_mode", "TEXT NOT NULL DEFAULT 'auto'"],
+      ["is_pinned", "INTEGER NOT NULL DEFAULT 0"],
+      ["match_status", "TEXT NOT NULL DEFAULT 'matched'"],
+      ["source_updated_at", "TEXT"],
+    ];
+    for (const [col, def] of additions) {
+      if (!existing.has(col)) {
+        db.exec(`ALTER TABLE product ADD COLUMN ${col} ${def}`);
+      }
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_product_channel ON product(sales_channel);
+      CREATE INDEX IF NOT EXISTS idx_product_cat_l1 ON product(category_l1);
+      CREATE INDEX IF NOT EXISTS idx_product_cat_l2 ON product(category_l2);
+      CREATE INDEX IF NOT EXISTS idx_product_recommend ON product(recommend_mode, is_pinned);
+      CREATE INDEX IF NOT EXISTS idx_product_match ON product(match_status);
+    `);
+    db.exec("PRAGMA user_version = 12");
+  }
 }

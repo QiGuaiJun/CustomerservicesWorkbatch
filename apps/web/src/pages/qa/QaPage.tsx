@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import {
+  Alert,
   App,
   Button,
   Card,
@@ -8,6 +9,7 @@ import {
   Form,
   Input,
   Modal,
+  Radio,
   Row,
   Select,
   Space,
@@ -16,9 +18,10 @@ import {
   Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { DownloadOutlined, PlusOutlined } from "@ant-design/icons";
+import { DownloadOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons";
 import { CATEGORIES, QA_STATUS_LABEL, type ProductItem, type QaItem, type QaStatus } from "@csw/shared";
 import { api, type QaStats } from "@/features/api/client";
+import { useAuth } from "@/features/auth/AuthContext";
 
 const STATUS_COLOR: Record<QaStatus, string> = {
   published: "success",
@@ -44,6 +47,8 @@ interface QaFormValues {
 
 export default function QaPage() {
   const { message } = App.useApp();
+  const { agent } = useAuth();
+  const isManager = agent?.role === "manager";
   const [rows, setRows] = useState<QaItem[]>([]);
   const [stats, setStats] = useState<QaStats | null>(null);
   const [products, setProducts] = useState<ProductItem[]>([]);
@@ -58,6 +63,13 @@ export default function QaPage() {
   const [rejectReason, setRejectReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<{ name: string; base64: string } | null>(null);
+  const [importStrategy, setImportStrategy] = useState<"insert-only" | "upsert">("insert-only");
+  const [importStatus, setImportStatus] = useState<"pending" | "draft" | "published">("published");
+  const [importPreview, setImportPreview] = useState<Awaited<ReturnType<typeof api.uploadImportQa>> | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [committingImport, setCommittingImport] = useState(false);
   const [form] = Form.useForm<QaFormValues>();
 
   const load = useCallback(async () => {
@@ -186,6 +198,69 @@ export default function QaPage() {
     }
   };
 
+  const runQaPreview = async (
+    file: { name: string; base64: string },
+    strategy: "insert-only" | "upsert",
+    status: "pending" | "draft" | "published",
+  ) => {
+    setPreviewing(true);
+    try {
+      const res = await api.uploadImportQa({
+        fileName: file.name,
+        fileBase64: file.base64,
+        dryRun: true,
+        strategy,
+        status: isManager ? status : "pending",
+      });
+      setImportPreview(res);
+    } catch (err) {
+      setImportPreview(null);
+      message.error(err instanceof Error ? err.message : "解析文件失败");
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const handleQaFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = typeof reader.result === "string" ? reader.result : "";
+      const nextFile = { name: file.name, base64 };
+      setImportFile(nextFile);
+      void runQaPreview(nextFile, importStrategy, importStatus);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const commitQaUpload = async () => {
+    if (!importFile) {
+      message.warning("请先选择 Excel 或 CSV 文件");
+      return;
+    }
+    setCommittingImport(true);
+    try {
+      const res = await api.uploadImportQa({
+        fileName: importFile.name,
+        fileBase64: importFile.base64,
+        dryRun: false,
+        strategy: importStrategy,
+        status: isManager ? importStatus : "pending",
+      });
+      message.success(`导入完成：新增 ${res.inserted} 条，更新 ${res.updated} 条，跳过 ${res.skipped} 条`);
+      setImportOpen(false);
+      setImportFile(null);
+      setImportPreview(null);
+      await load();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "批量导入失败");
+    } finally {
+      setCommittingImport(false);
+    }
+  };
+
   const confirmReject = async () => {
     if (!rejectTarget) return;
     if (!rejectReason.trim()) {
@@ -210,7 +285,7 @@ export default function QaPage() {
       render: (v: string, row) => (
         <div>
           <div style={{ fontSize: 13 }}>{v}</div>
-          <div style={{ fontSize: 11, color: "#8b95a5" }}>
+          <div style={{ fontSize: 12, color: "var(--color-stone)" }}>
             相似问法 {row.similar.length} 条{row.isMedical ? " · 医药类" : ""}
           </div>
         </div>
@@ -291,7 +366,17 @@ export default function QaPage() {
         size="small"
         title="QA 列表"
         extra={
-          <Space>
+          <Space wrap>
+            <Button
+              icon={<UploadOutlined />}
+              onClick={() => {
+                setImportFile(null);
+                setImportPreview(null);
+                setImportOpen(true);
+              }}
+            >
+              批量导入 (Excel/CSV)
+            </Button>
             <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportQaCsv()}>
               一键导出下载
             </Button>
@@ -336,7 +421,7 @@ export default function QaPage() {
         onClose={() => setDrawerOpen(false)}
         destroyOnClose
         extra={
-          <Space>
+          <Space wrap>
             <Button onClick={() => setDrawerOpen(false)}>取消</Button>
             <Button type="primary" loading={submitting} onClick={() => void submitForm()}>
               保存
@@ -399,6 +484,117 @@ export default function QaPage() {
           onChange={(e) => setRejectReason(e.target.value)}
           placeholder="例如：答案中出现了未在说明书中记载的服用建议，请删除后重新提交"
         />
+      </Modal>
+      <Modal
+        title="QA 知识库批量导入（Excel / CSV）"
+        width={760}
+        open={importOpen}
+        onCancel={() => setImportOpen(false)}
+        onOk={() => void commitQaUpload()}
+        okText="确认批量导入"
+        confirmLoading={committingImport}
+        okButtonProps={{ disabled: !importPreview || importPreview.inserted + importPreview.updated === 0 }}
+      >
+        <Space direction="vertical" size={14} style={{ width: "100%" }}>
+          <Space wrap align="center">
+            <label style={{ cursor: "pointer" }}>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                style={{ display: "none" }}
+                onChange={handleQaFileSelect}
+              />
+              <span className="ant-btn ant-btn-primary">
+                <UploadOutlined /> 选择 Excel / CSV 文件
+              </span>
+            </label>
+            <Button icon={<DownloadOutlined />} href={api.qaTemplateUrl()}>
+              下载 Excel 导入模板（含下拉选项）
+            </Button>
+            {importFile && <Tag color="processing">{importFile.name}</Tag>}
+          </Space>
+
+          <Space wrap size={20}>
+            <Space size={8}>
+              <span style={{ fontSize: 13, color: "var(--color-steel)" }}>重复处理：</span>
+              <Radio.Group
+                size="small"
+                value={importStrategy}
+                onChange={(e) => {
+                  const next = e.target.value as "insert-only" | "upsert";
+                  setImportStrategy(next);
+                  if (importFile) void runQaPreview(importFile, next, importStatus);
+                }}
+              >
+                <Radio.Button value="insert-only">仅新增（跳过已有）</Radio.Button>
+                <Radio.Button value="upsert">同问题/编号覆盖更新</Radio.Button>
+              </Radio.Group>
+            </Space>
+            {isManager && (
+              <Space size={8}>
+                <span style={{ fontSize: 13, color: "var(--color-steel)" }}>入库状态：</span>
+                <Radio.Group
+                  size="small"
+                  value={importStatus}
+                  onChange={(e) => {
+                    const next = e.target.value as "pending" | "draft" | "published";
+                    setImportStatus(next);
+                    if (importFile) void runQaPreview(importFile, importStrategy, next);
+                  }}
+                >
+                  <Radio.Button value="published">直接发布</Radio.Button>
+                  <Radio.Button value="pending">待审核</Radio.Button>
+                  <Radio.Button value="draft">草稿</Radio.Button>
+                </Radio.Group>
+              </Space>
+            )}
+          </Space>
+
+          {importPreview && (
+            <>
+              <Alert
+                type={importPreview.errors.length > 0 ? "warning" : "success"}
+                showIcon
+                message={`工作表「${importPreview.sheetName}」共 ${importPreview.totalRows} 行：将新增 ${importPreview.inserted} 条 · 更新 ${importPreview.updated} 条 · 跳过 ${importPreview.skipped} 条`}
+                description={
+                  importPreview.errors.length > 0
+                    ? importPreview.errors
+                        .slice(0, 5)
+                        .map((e) => `第 ${e.rowNo} 行：${e.message}`)
+                        .join("；")
+                    : undefined
+                }
+              />
+              <Table
+                rowKey="rowNo"
+                size="small"
+                loading={previewing}
+                pagination={false}
+                scroll={{ y: 240 }}
+                dataSource={importPreview.sample}
+                columns={[
+                  { title: "行", dataIndex: "rowNo", width: 52 },
+                  {
+                    title: "动作",
+                    dataIndex: "action",
+                    width: 72,
+                    render: (v: "insert" | "update" | "skip") =>
+                      v === "insert" ? (
+                        <Tag color="success">新增</Tag>
+                      ) : v === "update" ? (
+                        <Tag color="processing">更新</Tag>
+                      ) : (
+                        <Tag>跳过</Tag>
+                      ),
+                  },
+                  { title: "标准问题", dataIndex: "question", ellipsis: true },
+                  { title: "分类", dataIndex: "category", width: 92 },
+                  { title: "答案预览", dataIndex: "answerPreview", ellipsis: true },
+                ]}
+              />
+            </>
+          )}
+        </Space>
       </Modal>
     </Space>
   );

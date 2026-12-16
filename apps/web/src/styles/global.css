@@ -13,17 +13,54 @@ body,
 
 body {
   font-family: var(--font-sans);
+  font-size: var(--text-base);
   background: var(--color-surface);
   color: var(--color-ink);
-  line-height: 1.6;
+  line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/* 全局防长链接/小程序码/无空格英文撑爆容器，短中文词保持自然不硬拆 */
+.ant-card-body,
+.ant-drawer-body,
+.ant-modal-body,
+.ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ant-table-cell {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* 卡片头部在窄屏下允许标题与操作按钮优雅换行，避免挤压拥堵 */
+.ant-card-head-wrapper {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 6px 0;
+}
+
+.ant-card-extra {
+  margin-inline-start: auto;
+  padding: 0 !important;
+}
+
+/* 统一多行正文（pre-wrap）阅读排版 */
+.csw-prose {
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* 双语字体规则：标题统一衬线（含中英文与数字回退），同级元素字号/字重保持一致 */
 h1,
 h2,
 h3,
+h4.ant-typography,
 .csw-heading,
 .csw-page-title,
 .ant-typography h1,

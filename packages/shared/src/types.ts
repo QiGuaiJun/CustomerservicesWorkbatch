@@ -10,6 +10,8 @@ export interface Agent {
   id: string;
   name: string;
   role: AgentRole;
+  phone?: string | null;
+  avatar?: string | null;
 }
 
 export const QA_STATUSES = ["draft", "pending", "published", "rejected", "disabled"] as const;
@@ -186,10 +188,37 @@ export const PRODUCT_STATUS_LABEL: Record<ProductStatus, string> = {
   off_sale: "下架",
 };
 
+/** 商品售卖渠道（多渠道隔离） */
+export const SALES_CHANNELS = ["云购商城", "双平台售卖", "森宇会员（线下门店）"] as const;
+export type SalesChannel = (typeof SALES_CHANNELS)[number];
+
+/** 独立推荐池准入模式：规则初筛(auto) / 人工强制入池(force_in) / 人工强制排除(force_out) */
+export const RECOMMEND_MODES = ["auto", "force_in", "force_out"] as const;
+export type RecommendMode = (typeof RECOMMEND_MODES)[number];
+
+export const RECOMMEND_MODE_LABEL: Record<RecommendMode, string> = {
+  auto: "规则自动",
+  force_in: "人工入池",
+  force_out: "人工排除",
+};
+
+/** 归类核验状态 */
+export const PRODUCT_MATCH_STATUSES = ["matched", "auto_inferred", "manual"] as const;
+export type ProductMatchStatus = (typeof PRODUCT_MATCH_STATUSES)[number];
+
+export const PRODUCT_MATCH_STATUS_LABEL: Record<ProductMatchStatus, string> = {
+  matched: "字典已匹配",
+  auto_inferred: "规则初判·待复核",
+  manual: "人工已核验",
+};
+
 export interface ProductItem {
+  /** 云购/双平台为真实 10 位有赞商品ID；线下门店为独立 MD-xxxx 编号 */
   youzanProductId: string;
   productName: string;
+  /** 兼容主展示分类（优先二级分类/一级分类） */
   productCategory: string;
+  /** 商品规格（如 冲剂60包 / 胶囊120粒） */
   spec: string;
   price: number;
   productStatus: ProductStatus;
@@ -198,6 +227,46 @@ export interface ProductItem {
   imageUrl: string | null;
   /** 商品核心卖点 / 适用人群简述，用于本地模板话术 */
   highlights: string | null;
+  /** 售卖渠道：云购商城 / 双平台售卖 / 森宇会员（线下门店） */
+  salesChannel: string;
+  /** ERP/商品编码 */
+  skuCode: string;
+  /** 商品类型：实物商品 / 虚拟商品 */
+  itemType: string;
+  /** 精细销售状态：销售中 / 部分售罄 / 已售罄 / 仓库中（下架） / 门店在售 */
+  saleState: string;
+  /** 库存数量 */
+  stock: number;
+  /** 一级分类（活动/大类） */
+  categoryL1: string;
+  /** 二级分类（核心品类） */
+  categoryL2: string;
+  /** 产品类别（如 冲剂 / 胶囊 / 孢子粉 / 蛋白粉） */
+  productLine: string;
+  /** 单份规格（如 3g / 0.4g） */
+  unitSpec: string;
+  /** 包装数量 */
+  packQty: string;
+  /** 每日服用数量 */
+  dailyDosage: string;
+  /** 服用方法（如 1包/次，2次/日） */
+  usageMethod: string;
+  /** 理论服用天数 */
+  supplyDays: string;
+  /** 单位（包/粒/支/片） */
+  unit: string;
+  /** 是否套组 */
+  isBundle: boolean;
+  /** 推荐池控制模式 */
+  recommendMode: RecommendMode;
+  /** 是否置顶在推荐池 */
+  isPinned: boolean;
+  /** 归类核验状态 */
+  matchStatus: ProductMatchStatus;
+  /** 有赞后台更新时间 */
+  sourceUpdatedAt: string | null;
+  /** 计算字段：当前是否实际在独立推荐池中生效 */
+  inRecommendPool: boolean;
   createdAt: string;
   updatedAt: string;
   syncState: "dirty" | "exported";

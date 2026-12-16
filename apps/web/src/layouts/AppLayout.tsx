@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Avatar, Dropdown, Layout, Menu, Space, Tag } from "antd";
 import type { MenuProps } from "antd";
-import { LogoutOutlined } from "@ant-design/icons";
+import { LogoutOutlined, UserOutlined } from "@ant-design/icons";
 import {
   BarChartOutlined,
   BookOutlined,
@@ -190,10 +190,17 @@ export default function AppLayout() {
               {overview?.pendingExport ?? 0}
             </Tag>
             <Dropdown
+              trigger={["click", "hover"]}
               menu={{
-                items: [{ key: "logout", icon: <LogoutOutlined />, label: "退出登录" }],
+                items: [
+                  { key: "profile", icon: <UserOutlined />, label: "修改个人信息" },
+                  { type: "divider" },
+                  { key: "logout", icon: <LogoutOutlined />, label: "退出登录" },
+                ],
                 onClick: ({ key }) => {
-                  if (key === "logout") {
+                  if (key === "profile") {
+                    navigate("/team?tab=profile");
+                  } else if (key === "logout") {
                     void logout().then(() => navigate("/login", { replace: true }));
                   }
                 },
@@ -203,6 +210,7 @@ export default function AppLayout() {
               <Space style={{ cursor: "pointer" }} size={8}>
                 <Avatar
                   size={28}
+                  src={agent?.avatar || undefined}
                   style={{
                     background: "var(--color-brand-teal-deep)",
                     color: "var(--color-brand-green)",

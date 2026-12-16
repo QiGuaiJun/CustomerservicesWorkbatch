@@ -31,30 +31,41 @@ import {
   ArrowUpOutlined,
   CheckCircleOutlined,
   CopyOutlined,
+  DatabaseOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
   LinkOutlined,
   PlusOutlined,
+  PushpinFilled,
+  PushpinOutlined,
   RobotOutlined,
   SendOutlined,
   ShoppingOutlined,
+  SyncOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
 import { useSearchParams } from "react-router-dom";
 import {
+  PRODUCT_MATCH_STATUS_LABEL,
+  PRODUCT_MATCH_STATUSES,
   PRODUCT_STATUS_LABEL,
   PRODUCT_STATUSES,
+  RECOMMEND_MODE_LABEL,
+  RECOMMEND_MODES,
   RECOMMEND_RESULT_LABEL,
   RECOMMEND_RESULTS,
+  SALES_CHANNELS,
   SEND_CHANNEL_LABEL,
   SEND_CHANNELS,
   SENT_STATUS_LABEL,
   SENT_STATUSES,
   type ProductItem,
+  type ProductMatchStatus,
   type ProductStatus,
   type QaItem,
   type RecommendationItem,
+  type RecommendMode,
   type RecommendResult,
   type SendChannel,
 } from "@csw/shared";
@@ -73,10 +84,23 @@ interface StagedItem {
 interface ProductFormValues {
   youzanProductId: string;
   productName: string;
-  productCategory?: string;
+  salesChannel: string;
+  skuCode?: string;
+  categoryL1?: string;
+  categoryL2?: string;
+  productLine?: string;
   spec?: string;
+  unitSpec?: string;
+  packQty?: string;
+  usageMethod?: string;
+  supplyDays?: string;
   price?: number;
+  stock?: number;
   productStatus: ProductStatus;
+  saleState?: string;
+  recommendMode: RecommendMode;
+  isPinned?: boolean;
+  matchStatus?: ProductMatchStatus;
   productUrl?: string;
   highlights?: string;
 }
@@ -88,25 +112,64 @@ const RESULT_COLOR: Record<RecommendResult, string> = {
   other: "warning",
 };
 
+const CHANNEL_COLOR: Record<string, string> = {
+  云购商城: "green",
+  双平台售卖: "cyan",
+  "森宇会员（线下门店）": "purple",
+};
+
+const SALE_STATE_COLOR: Record<string, string> = {
+  销售中: "success",
+  部分售罄: "processing",
+  门店在售: "purple",
+  已售罄: "warning",
+  "仓库中（下架）": "default",
+};
+
 export default function ProductsPage() {
   const { message } = App.useApp();
   const { agent } = useAuth();
   const isManager = agent?.role === "manager";
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<string>(searchParams.get("tab") ?? "workbench");
+  const initialTab = searchParams.get("tab") === "workbench" ? "pool" : (searchParams.get("tab") ?? "pool");
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [consultationNo, setConsultationNo] = useState<string>(searchParams.get("consultationNo") ?? "");
   const [customerQuestion, setCustomerQuestion] = useState<string>(searchParams.get("q") ?? "");
 
-  // 商品列表
-  const [products, setProducts] = useState<ProductItem[]>([]);
-  const [productTotal, setProductTotal] = useState(0);
-  const [categories, setCategories] = useState<string[]>([]);
-  const [productPage, setProductPage] = useState(1);
-  const [productKeyword, setProductKeyword] = useState("");
-  const [productCategory, setProductCategory] = useState("all");
-  const [productStatus, setProductStatus] = useState("all");
-  const [productLoading, setProductLoading] = useState(false);
+  // 统计与筛选选项
+  const [stats, setStats] = useState({
+    totalArchive: 0,
+    inPool: 0,
+    onSale: 0,
+    offSale: 0,
+    offlineStore: 0,
+    needsReview: 0,
+  });
+  const [categoriesL1, setCategoriesL1] = useState<string[]>([]);
+  const [categoriesL2, setCategoriesL2] = useState<string[]>([]);
+  const [channels, setChannels] = useState<string[]>([]);
+  const [saleStates, setSaleStates] = useState<string[]>([]);
+
+  // 视图 1：客服推荐池
+  const [poolItems, setPoolItems] = useState<ProductItem[]>([]);
+  const [poolTotal, setPoolTotal] = useState(0);
+  const [poolPage, setPoolPage] = useState(1);
+  const [poolKeyword, setPoolKeyword] = useState("");
+  const [poolCategoryL2, setPoolCategoryL2] = useState("all");
+  const [poolLoading, setPoolLoading] = useState(false);
+
+  // 视图 2：全量商品档案（多渠道 + 含下架）
+  const [archiveItems, setArchiveItems] = useState<ProductItem[]>([]);
+  const [archiveTotal, setArchiveTotal] = useState(0);
+  const [archivePage, setArchivePage] = useState(1);
+  const [archiveKeyword, setArchiveKeyword] = useState("");
+  const [archiveChannel, setArchiveChannel] = useState("all");
+  const [archiveSaleState, setArchiveSaleState] = useState("all");
+  const [archiveCatL1, setArchiveCatL1] = useState("all");
+  const [archiveCatL2, setArchiveCatL2] = useState("all");
+  const [archiveMatchStatus, setArchiveMatchStatus] = useState("all");
+  const [archiveLoading, setArchiveLoading] = useState(false);
 
   // 推荐清单（暂存）
   const [staged, setStaged] = useState<StagedItem[]>([]);
@@ -125,16 +188,18 @@ export default function ProductsPage() {
   const [productSaving, setProductSaving] = useState(false);
   const [productForm] = Form.useForm<ProductFormValues>();
 
-  // CSV 导入弹窗（管理员）
-  const [importOpen, setImportOpen] = useState(false);
-  const [csvText, setCsvText] = useState("");
-  const [importStrategy, setImportStrategy] = useState<"upsert" | "insert_only">("upsert");
-  const [importing, setImporting] = useState(false);
-  const [importReport, setImportReport] = useState<{
+  // 有赞商品表按 ID 增量同步弹窗（管理员）
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncFileName, setSyncFileName] = useState("");
+  const [syncFileBase64, setSyncFileBase64] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [syncReport, setSyncReport] = useState<{
     total: number;
     inserted: number;
     updated: number;
-    skipped: number;
+    newlyOnSale: number;
+    newlyOffSale: number;
+    needsReviewCount: number;
     errors: Array<{ row: number; message: string }>;
   } | null>(null);
 
@@ -153,25 +218,62 @@ export default function ProductsPage() {
   const [recLoading, setRecLoading] = useState(false);
   const [recDetail, setRecDetail] = useState<RecommendationItem | null>(null);
 
-  const loadProducts = useCallback(async () => {
-    setProductLoading(true);
+  const loadPool = useCallback(async () => {
+    setPoolLoading(true);
     try {
       const res = await api.listProducts({
-        keyword: productKeyword,
-        category: productCategory,
-        status: productStatus,
-        page: productPage,
-        pageSize: 10,
+        view: "pool",
+        keyword: poolKeyword,
+        categoryL2: poolCategoryL2,
+        page: poolPage,
+        pageSize: 12,
       });
-      setProducts(res.items);
-      setProductTotal(res.total);
-      setCategories(res.categories);
+      setPoolItems(res.items);
+      setPoolTotal(res.total);
+      setStats(res.stats);
+      setCategoriesL1(res.categoriesL1);
+      setCategoriesL2(res.categoriesL2);
+      setChannels(res.channels);
+      setSaleStates(res.saleStates);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : "加载商品列表失败");
+      message.error(err instanceof Error ? err.message : "加载推荐池失败");
     } finally {
-      setProductLoading(false);
+      setPoolLoading(false);
     }
-  }, [productKeyword, productCategory, productStatus, productPage, message]);
+  }, [poolKeyword, poolCategoryL2, poolPage, message]);
+
+  const loadArchive = useCallback(async () => {
+    setArchiveLoading(true);
+    try {
+      const res = await api.listProducts({
+        view: "archive",
+        keyword: archiveKeyword,
+        salesChannel: archiveChannel,
+        saleState: archiveSaleState,
+        categoryL1: archiveCatL1,
+        categoryL2: archiveCatL2,
+        matchStatus: archiveMatchStatus,
+        page: archivePage,
+        pageSize: 15,
+      });
+      setArchiveItems(res.items);
+      setArchiveTotal(res.total);
+      setStats(res.stats);
+      setCategoriesL1(res.categoriesL1);
+      setCategoriesL2(res.categoriesL2);
+      setChannels(res.channels);
+      setSaleStates(res.saleStates);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "加载全量商品档案失败");
+    } finally {
+      setArchiveLoading(false);
+    }
+  }, [archiveKeyword, archiveChannel, archiveSaleState, archiveCatL1, archiveCatL2, archiveMatchStatus, archivePage, message]);
+
+  const reloadCurrentViews = useCallback(() => {
+    void loadPool();
+    if (activeTab === "archive") void loadArchive();
+  }, [activeTab, loadPool, loadArchive]);
 
   const loadRecommendations = useCallback(async () => {
     setRecLoading(true);
@@ -193,12 +295,13 @@ export default function ProductsPage() {
   }, [recKeyword, recSentFilter, recResultFilter, recPage, message]);
 
   useEffect(() => {
-    void loadProducts();
-  }, [loadProducts]);
+    void loadPool();
+  }, [loadPool]);
 
   useEffect(() => {
+    if (activeTab === "archive") void loadArchive();
     if (activeTab === "records") void loadRecommendations();
-  }, [activeTab, loadRecommendations]);
+  }, [activeTab, loadArchive, loadRecommendations]);
 
   const addToStaged = useCallback(
     async (product: ProductItem) => {
@@ -441,16 +544,38 @@ export default function ProductsPage() {
       productForm.setFieldsValue({
         youzanProductId: product.youzanProductId,
         productName: product.productName,
-        productCategory: product.productCategory,
+        salesChannel: product.salesChannel,
+        skuCode: product.skuCode,
+        categoryL1: product.categoryL1,
+        categoryL2: product.categoryL2,
+        productLine: product.productLine,
         spec: product.spec,
+        unitSpec: product.unitSpec,
+        packQty: product.packQty,
+        usageMethod: product.usageMethod,
+        supplyDays: product.supplyDays,
         price: product.price,
+        stock: product.stock,
         productStatus: product.productStatus,
+        saleState: product.saleState,
+        recommendMode: product.recommendMode,
+        isPinned: product.isPinned,
+        matchStatus: product.matchStatus,
         productUrl: product.productUrl,
         highlights: product.highlights ?? "",
       });
     } else {
       productForm.resetFields();
-      productForm.setFieldsValue({ productStatus: "on_sale", price: 0 });
+      productForm.setFieldsValue({
+        salesChannel: "云购商城",
+        productStatus: "on_sale",
+        saleState: "销售中",
+        recommendMode: "auto",
+        isPinned: false,
+        matchStatus: "manual",
+        price: 0,
+        stock: 0,
+      });
     }
     setProductModalOpen(true);
   };
@@ -459,32 +584,41 @@ export default function ProductsPage() {
     try {
       const values = await productForm.validateFields();
       setProductSaving(true);
+      const payload = {
+        productName: values.productName,
+        salesChannel: values.salesChannel,
+        skuCode: values.skuCode ?? "",
+        categoryL1: values.categoryL1 ?? "",
+        categoryL2: values.categoryL2 ?? "",
+        productLine: values.productLine ?? "",
+        productCategory: values.categoryL2 || values.categoryL1 || "",
+        spec: values.spec ?? "",
+        unitSpec: values.unitSpec ?? "",
+        packQty: values.packQty ?? "",
+        usageMethod: values.usageMethod ?? "",
+        supplyDays: values.supplyDays ?? "",
+        price: values.price ?? 0,
+        stock: values.stock ?? 0,
+        productStatus: values.productStatus,
+        saleState: values.saleState,
+        recommendMode: values.recommendMode,
+        isPinned: Boolean(values.isPinned),
+        matchStatus: "manual" as ProductMatchStatus,
+        productUrl: values.productUrl ?? "",
+        highlights: values.highlights || null,
+      };
       if (editingProduct) {
-        await api.updateProduct(editingProduct.youzanProductId, {
-          productName: values.productName,
-          productCategory: values.productCategory,
-          spec: values.spec,
-          price: values.price,
-          productStatus: values.productStatus,
-          productUrl: values.productUrl,
-          highlights: values.highlights || null,
-        });
-        message.success("商品信息已更新");
+        await api.updateProduct(editingProduct.youzanProductId, payload);
+        message.success("商品档案已更新并标记为人工已核验");
       } else {
         await api.createProduct({
           youzanProductId: values.youzanProductId,
-          productName: values.productName,
-          productCategory: values.productCategory,
-          spec: values.spec,
-          price: values.price,
-          productStatus: values.productStatus,
-          productUrl: values.productUrl,
-          highlights: values.highlights || null,
+          ...payload,
         });
-        message.success("商品已保存");
+        message.success("商品已新增到全量档案");
       }
       setProductModalOpen(false);
-      void loadProducts();
+      reloadCurrentViews();
     } catch (err) {
       if (err && typeof err === "object" && "errorFields" in err) return;
       message.error(err instanceof Error ? err.message : "保存商品失败");
@@ -493,84 +627,121 @@ export default function ProductsPage() {
     }
   };
 
-  const toggleProductStatus = async (product: ProductItem) => {
-    const next: ProductStatus = product.productStatus === "on_sale" ? "off_sale" : "on_sale";
+  const quickUpdatePoolMode = async (product: ProductItem, recommendMode: RecommendMode) => {
     try {
-      await api.updateProduct(product.youzanProductId, { productStatus: next });
-      message.success(`已设为「${PRODUCT_STATUS_LABEL[next]}」`);
-      void loadProducts();
+      await api.updateProduct(product.youzanProductId, { recommendMode });
+      message.success(`已调整「${product.productName.slice(0, 18)}」为：${RECOMMEND_MODE_LABEL[recommendMode]}`);
+      reloadCurrentViews();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : "更新状态失败");
+      message.error(err instanceof Error ? err.message : "更新推荐池状态失败");
     }
   };
 
-  const handleCsvFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const togglePinProduct = async (product: ProductItem) => {
+    try {
+      await api.updateProduct(product.youzanProductId, { isPinned: !product.isPinned });
+      message.success(product.isPinned ? "已取消推荐池置顶" : "已置顶到推荐池首位");
+      reloadCurrentViews();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "更新置顶状态失败");
+    }
+  };
+
+  const confirmMatchStatus = async (product: ProductItem) => {
+    try {
+      await api.updateProduct(product.youzanProductId, { matchStatus: "manual" });
+      message.success("已确认归类");
+      reloadCurrentViews();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "确认归类失败");
+    }
+  };
+
+  const handleYouzanFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setSyncFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      setCsvText(typeof reader.result === "string" ? reader.result : "");
+      const res = typeof reader.result === "string" ? reader.result : "";
+      setSyncFileBase64(res.includes(",") ? res.split(",").pop() ?? "" : res);
     };
-    reader.readAsText(file, "utf-8");
+    reader.readAsDataURL(file);
     e.target.value = "";
   };
 
-  const submitCsvImport = async () => {
-    if (!csvText.trim()) {
-      message.warning("请先选择 CSV 文件或粘贴内容");
+  const submitYouzanSync = async () => {
+    if (!syncFileBase64 || !syncFileName) {
+      message.warning("请先选择有赞后台导出的商品列表 Excel/CSV 文件");
       return;
     }
-    setImporting(true);
+    setSyncing(true);
     try {
-      const report = await api.importProductsCsv(csvText, importStrategy);
-      setImportReport(report);
-      message.success(`导入完成：新增 ${report.inserted} 条，更新 ${report.updated} 条，跳过 ${report.skipped} 条`);
-      void loadProducts();
+      const report = await api.syncYouzanProducts({ fileName: syncFileName, fileBase64: syncFileBase64 });
+      setSyncReport(report);
+      message.success(
+        `同步完成：更新 ${report.updated} 条，新增 ${report.inserted} 条（新上架 ${report.newlyOnSale} / 新下架 ${report.newlyOffSale}）`,
+      );
+      reloadCurrentViews();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : "导入失败");
+      message.error(err instanceof Error ? err.message : "有赞增量同步失败");
     } finally {
-      setImporting(false);
+      setSyncing(false);
     }
   };
 
-  const productColumns: ColumnsType<ProductItem> = [
+  const poolColumns: ColumnsType<ProductItem> = [
     {
-      title: "商品信息",
+      title: "可推荐商品",
       key: "name",
       render: (_, row) => (
         <div>
-          <div style={{ fontWeight: 500, color: "#1f2329" }}>{row.productName}</div>
-          <div style={{ fontSize: 12, color: "#8b95a5" }}>
-            <span style={{ fontFamily: "monospace" }}>{row.youzanProductId}</span>
+          <div style={{ fontWeight: 500, color: "#1f2329" }}>
+            {row.isPinned && (
+              <Tag color="gold" style={{ marginRight: 6 }}>
+                置顶
+              </Tag>
+            )}
+            {row.productName}
+          </div>
+          <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 2 }}>
+            <span style={{ fontFamily: "monospace" }}>ID: {row.youzanProductId}</span>
             {row.spec ? ` · ${row.spec}` : ""}
+            {row.supplyDays ? ` · 约${row.supplyDays}天量` : ""}
+            {row.salesChannel !== "云购商城" && (
+              <Tag color={CHANNEL_COLOR[row.salesChannel] ?? "default"} style={{ marginLeft: 6 }}>
+                {row.salesChannel}
+              </Tag>
+            )}
           </div>
         </div>
       ),
     },
     {
-      title: "分类",
-      dataIndex: "productCategory",
-      width: 110,
-      render: (v: string) => (v ? <Tag>{v}</Tag> : <span style={{ color: "#8b95a5" }}>—</span>),
+      title: "品类",
+      key: "cat",
+      width: 100,
+      render: (_, row) => (
+        <Tag>{row.categoryL2 || row.productCategory || "未分类"}</Tag>
+      ),
     },
     {
-      title: "价格",
-      dataIndex: "price",
-      width: 86,
-      render: (v: number) => <span style={{ fontWeight: 500 }}>¥{v.toFixed(2).replace(/\.00$/, "")}</span>,
-    },
-    {
-      title: "状态",
-      dataIndex: "productStatus",
-      width: 78,
-      render: (s: ProductStatus) => (
-        <Tag color={s === "on_sale" ? "success" : "default"}>{PRODUCT_STATUS_LABEL[s]}</Tag>
+      title: "售价 / 库存",
+      key: "price",
+      width: 105,
+      render: (_, row) => (
+        <div>
+          <div style={{ fontWeight: 600, color: "#0c3a2d" }}>
+            {row.price > 0 ? `¥${row.price.toFixed(2).replace(/\.00$/, "")}` : "门店价"}
+          </div>
+          <div style={{ fontSize: 12, color: "#8b95a5" }}>库存 {row.stock}</div>
+        </div>
       ),
     },
     {
       title: "操作",
       key: "actions",
-      width: isManager ? 210 : 130,
+      width: isManager ? 205 : 130,
       render: (_, row) => {
         const inList = staged.some((s) => s.product.youzanProductId === row.youzanProductId);
         return (
@@ -581,22 +752,27 @@ export default function ProductsPage() {
               ghost={!inList}
               onClick={() => void addToStaged(row)}
             >
-              {inList ? "已入清单" : "加入清单"}
+              {inList ? "已入清单" : "加入推荐"}
             </Button>
             <Button size="small" type="link" style={{ padding: 0 }} onClick={() => void openProductDetail(row)}>
               详情
             </Button>
             {isManager && (
               <>
-                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => openProductForm(row)}>
-                  编辑
-                </Button>
+                <Tooltip title={row.isPinned ? "取消置顶" : "置顶推荐"}>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={row.isPinned ? <PushpinFilled style={{ color: "#d48806" }} /> : <PushpinOutlined />}
+                    onClick={() => void togglePinProduct(row)}
+                  />
+                </Tooltip>
                 <Popconfirm
-                  title={row.productStatus === "on_sale" ? "确认下架该商品？" : "确认重新上架？"}
-                  onConfirm={() => void toggleProductStatus(row)}
+                  title="确认从独立推荐池移出？（不影响全量商品档案）"
+                  onConfirm={() => void quickUpdatePoolMode(row, "force_out")}
                 >
-                  <Button size="small" type="link" style={{ padding: 0 }}>
-                    {row.productStatus === "on_sale" ? "下架" : "上架"}
+                  <Button size="small" type="link" danger style={{ padding: 0 }}>
+                    移出池
                   </Button>
                 </Popconfirm>
               </>
@@ -604,6 +780,134 @@ export default function ProductsPage() {
           </Space>
         );
       },
+    },
+  ];
+
+  const archiveColumns: ColumnsType<ProductItem> = [
+    {
+      title: "商品ID / 名称",
+      key: "name",
+      width: 340,
+      render: (_, row) => (
+        <div>
+          <div style={{ fontWeight: 500, color: "#1f2329" }}>{row.productName}</div>
+          <div style={{ fontSize: 12, color: "#8b95a5", marginTop: 2 }}>
+            <span style={{ fontFamily: "monospace" }}>{row.youzanProductId}</span>
+            {row.skuCode ? ` · 编码 ${row.skuCode}` : ""}
+            {row.spec ? ` · ${row.spec}` : ""}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "售卖渠道",
+      dataIndex: "salesChannel",
+      width: 135,
+      render: (v: string) => <Tag color={CHANNEL_COLOR[v] ?? "default"}>{v}</Tag>,
+    },
+    {
+      title: "一 / 二级分类",
+      key: "cats",
+      width: 170,
+      render: (_, row) => (
+        <Space size={4} wrap>
+          {row.categoryL1 && <Tag>{row.categoryL1}</Tag>}
+          {row.categoryL2 && row.categoryL2 !== row.categoryL1 && <Tag color="blue">{row.categoryL2}</Tag>}
+          {row.matchStatus === "auto_inferred" && <Tag color="warning">待复核</Tag>}
+        </Space>
+      ),
+    },
+    {
+      title: "在售状态",
+      key: "saleState",
+      width: 125,
+      render: (_, row) => (
+        <Tag color={SALE_STATE_COLOR[row.saleState] ?? "default"}>{row.saleState}</Tag>
+      ),
+    },
+    {
+      title: "售价 / 库存",
+      key: "price",
+      width: 105,
+      render: (_, row) => (
+        <div>
+          <div style={{ fontWeight: 500 }}>{row.price > 0 ? `¥${row.price.toFixed(2).replace(/\.00$/, "")}` : "—"}</div>
+          <div style={{ fontSize: 12, color: "#8b95a5" }}>库存 {row.stock}</div>
+        </div>
+      ),
+    },
+    {
+      title: "服用属性",
+      key: "usage",
+      width: 145,
+      render: (_, row) => (
+        <div style={{ fontSize: 12, color: "#5f6b7a" }}>
+          <div>{row.usageMethod || "—"}</div>
+          {row.supplyDays && <div style={{ color: "#8b95a5" }}>理论 {row.supplyDays} 天</div>}
+        </div>
+      ),
+    },
+    {
+      title: "推荐池",
+      key: "pool",
+      width: 115,
+      render: (_, row) => (
+        <div>
+          <Tag color={row.inRecommendPool ? "success" : "default"}>
+            {row.inRecommendPool ? "已在推荐池" : "未入池"}
+          </Tag>
+          {row.recommendMode !== "auto" && (
+            <div style={{ fontSize: 12, color: "#8b95a5" }}>{RECOMMEND_MODE_LABEL[row.recommendMode]}</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: isManager ? 220 : 120,
+      fixed: "right",
+      render: (_, row) => (
+        <Space size={6} wrap>
+          <Button size="small" type="link" style={{ padding: 0 }} onClick={() => void openProductDetail(row)}>
+            详情
+          </Button>
+          {isManager && (
+            <>
+              <Button size="small" type="link" style={{ padding: 0 }} onClick={() => openProductForm(row)}>
+                编辑
+              </Button>
+              {row.inRecommendPool ? (
+                <Button
+                  size="small"
+                  type="link"
+                  danger
+                  style={{ padding: 0 }}
+                  onClick={() => void quickUpdatePoolMode(row, "force_out")}
+                >
+                  移出池
+                </Button>
+              ) : (
+                row.productStatus === "on_sale" && (
+                  <Button
+                    size="small"
+                    type="link"
+                    style={{ padding: 0 }}
+                    onClick={() => void quickUpdatePoolMode(row, "force_in")}
+                  >
+                    加入池
+                  </Button>
+                )
+              )}
+              {row.matchStatus === "auto_inferred" && (
+                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => void confirmMatchStatus(row)}>
+                  确认归类
+                </Button>
+              )}
+            </>
+          )}
+        </Space>
+      ),
     },
   ];
 
@@ -619,7 +923,7 @@ export default function ProductsPage() {
       dataIndex: "consultationNo",
       width: 150,
       render: (v: string | null) =>
-        v ? <Tag style={{ fontFamily: "monospace", fontSize: 11 }}>{v}</Tag> : <span style={{ color: "#8b95a5" }}>—</span>,
+        v ? <Tag style={{ fontFamily: "var(--font-code-md)", fontSize: 12 }}>{v}</Tag> : <span style={{ color: "var(--color-stone)" }}>—</span>,
     },
     {
       title: "商品快照",
@@ -741,10 +1045,10 @@ export default function ProductsPage() {
         onChange={setActiveTab}
         items={[
           {
-            key: "workbench",
+            key: "pool",
             label: (
               <span>
-                <ShoppingOutlined /> 商品搜索与推荐清单{" "}
+                <ShoppingOutlined /> 客服推荐池（{stats.inPool}）{" "}
                 {staged.length > 0 && <Badge count={staged.length} size="small" style={{ marginLeft: 4 }} />}
               </span>
             ),
@@ -753,54 +1057,33 @@ export default function ProductsPage() {
                 <Col span={14}>
                   <Card
                     size="small"
-                    title="商品库（有赞商品 T05）"
+                    title="独立推荐池（规则初筛在售常规品 · 支持人工置顶与微调）"
                     extra={
-                      isManager ? (
-                        <Space size={8}>
-                          <Button size="small" icon={<UploadOutlined />} onClick={() => { setImportReport(null); setImportOpen(true); }}>
-                            CSV 导入
-                          </Button>
-                          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => openProductForm(null)}>
-                            新增商品
-                          </Button>
-                        </Space>
-                      ) : (
-                        <span style={{ fontSize: 12, color: "#8b95a5" }}>商品信息由管理员维护</span>
-                      )
+                      <Button size="small" type="link" onClick={() => setActiveTab("archive")}>
+                        查看全量档案（{stats.totalArchive}）
+                      </Button>
                     }
                   >
                     <Space wrap size={8} style={{ marginBottom: 12 }}>
                       <Input.Search
                         allowClear
-                        placeholder="搜索商品名称、ID、规格"
-                        style={{ width: 240 }}
+                        placeholder="搜索推荐商品名称、有赞ID、规格"
+                        style={{ width: 250 }}
                         onSearch={(val) => {
-                          setProductKeyword(val);
-                          setProductPage(1);
+                          setPoolKeyword(val);
+                          setPoolPage(1);
                         }}
                       />
                       <Select
-                        value={productCategory}
-                        style={{ width: 130 }}
+                        value={poolCategoryL2}
+                        style={{ width: 140 }}
                         onChange={(v) => {
-                          setProductCategory(v);
-                          setProductPage(1);
+                          setPoolCategoryL2(v);
+                          setPoolPage(1);
                         }}
                         options={[
-                          { value: "all", label: "全部分类" },
-                          ...categories.map((c) => ({ value: c, label: c })),
-                        ]}
-                      />
-                      <Select
-                        value={productStatus}
-                        style={{ width: 110 }}
-                        onChange={(v) => {
-                          setProductStatus(v);
-                          setProductPage(1);
-                        }}
-                        options={[
-                          { value: "all", label: "全部状态" },
-                          ...PRODUCT_STATUSES.map((s) => ({ value: s, label: PRODUCT_STATUS_LABEL[s] })),
+                          { value: "all", label: "全部品类" },
+                          ...categoriesL2.map((c) => ({ value: c, label: c })),
                         ]}
                       />
                     </Space>
@@ -808,15 +1091,15 @@ export default function ProductsPage() {
                     <Table
                       rowKey="youzanProductId"
                       size="small"
-                      loading={productLoading}
-                      columns={productColumns}
-                      dataSource={products}
+                      loading={poolLoading}
+                      columns={poolColumns}
+                      dataSource={poolItems}
                       pagination={{
-                        current: productPage,
-                        pageSize: 10,
-                        total: productTotal,
-                        showTotal: (t) => `共 ${t} 件商品`,
-                        onChange: (p) => setProductPage(p),
+                        current: poolPage,
+                        pageSize: 12,
+                        total: poolTotal,
+                        showTotal: (t) => `推荐池共 ${t} 件可推商品`,
+                        onChange: (p) => setPoolPage(p),
                       }}
                     />
                   </Card>
@@ -899,14 +1182,14 @@ export default function ProductsPage() {
                                 title={
                                   <Space size={6}>
                                     <span>{idx + 1}. {item.product.productName}</span>
-                                    {item.record && <Tag color="blue" style={{ fontSize: 11 }}>{item.record.no}</Tag>}
+                                    {item.record && <Tag color="blue" style={{ fontSize: 12 }}>{item.record.no}</Tag>}
                                   </Space>
                                 }
                                 description={
                                   <span style={{ fontSize: 12 }}>
                                     ¥{item.product.price} · {item.product.spec || "默认规格"}
                                     {item.record?.sentStatus === "sent" && (
-                                      <Tag color="success" style={{ marginLeft: 6, fontSize: 11 }}>
+                                      <Tag color="success" style={{ marginLeft: 6, fontSize: 12 }}>
                                         已发送
                                       </Tag>
                                     )}
@@ -1041,6 +1324,155 @@ export default function ProductsPage() {
             ),
           },
           {
+            key: "archive",
+            label: (
+              <span>
+                <DatabaseOutlined /> 全量商品档案（{stats.totalArchive}）
+              </span>
+            ),
+            children: (
+              <Card
+                size="small"
+                title={
+                  <Space wrap size={8}>
+                    <span>多渠道全量商品档案（含已下架与线下门店）</span>
+                    <Tag color="green">推荐池 {stats.inPool}</Tag>
+                    <Tag color="purple">线下门店 {stats.offlineStore}</Tag>
+                    <Tag>下架/售罄 {stats.offSale}</Tag>
+                    {stats.needsReview > 0 && (
+                      <Tag
+                        color="warning"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          setArchiveMatchStatus("auto_inferred");
+                          setArchivePage(1);
+                        }}
+                      >
+                        待复核归类 {stats.needsReview}
+                      </Tag>
+                    )}
+                  </Space>
+                }
+                extra={
+                  <Space size={8} wrap>
+                    <Button size="small" icon={<DownloadOutlined />} href={api.productExportUrl()}>
+                      导出融合档案（含ID）
+                    </Button>
+                    {isManager && (
+                      <>
+                        <Button
+                          size="small"
+                          icon={<SyncOutlined />}
+                          onClick={() => {
+                            setSyncReport(null);
+                            setSyncFileName("");
+                            setSyncFileBase64("");
+                            setSyncOpen(true);
+                          }}
+                        >
+                          同步有赞商品表
+                        </Button>
+                        <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => openProductForm(null)}>
+                          新增商品
+                        </Button>
+                      </>
+                    )}
+                  </Space>
+                }
+              >
+                <Space wrap size={8} style={{ marginBottom: 12 }}>
+                  <Input.Search
+                    allowClear
+                    placeholder="搜索商品ID、ERP编码、名称、规格"
+                    style={{ width: 250 }}
+                    onSearch={(val) => {
+                      setArchiveKeyword(val);
+                      setArchivePage(1);
+                    }}
+                  />
+                  <Select
+                    value={archiveChannel}
+                    style={{ width: 155 }}
+                    onChange={(v) => {
+                      setArchiveChannel(v);
+                      setArchivePage(1);
+                    }}
+                    options={[
+                      { value: "all", label: "全部售卖渠道" },
+                      ...(channels.length > 0 ? channels : [...SALES_CHANNELS]).map((c) => ({ value: c, label: c })),
+                    ]}
+                  />
+                  <Select
+                    value={archiveSaleState}
+                    style={{ width: 135 }}
+                    onChange={(v) => {
+                      setArchiveSaleState(v);
+                      setArchivePage(1);
+                    }}
+                    options={[
+                      { value: "all", label: "全部在售状态" },
+                      ...saleStates.map((s) => ({ value: s, label: s })),
+                    ]}
+                  />
+                  <Select
+                    value={archiveCatL1}
+                    style={{ width: 135 }}
+                    showSearch
+                    onChange={(v) => {
+                      setArchiveCatL1(v);
+                      setArchivePage(1);
+                    }}
+                    options={[
+                      { value: "all", label: "全部一级分类" },
+                      ...categoriesL1.map((c) => ({ value: c, label: c })),
+                    ]}
+                  />
+                  <Select
+                    value={archiveCatL2}
+                    style={{ width: 130 }}
+                    showSearch
+                    onChange={(v) => {
+                      setArchiveCatL2(v);
+                      setArchivePage(1);
+                    }}
+                    options={[
+                      { value: "all", label: "全部二级品类" },
+                      ...categoriesL2.map((c) => ({ value: c, label: c })),
+                    ]}
+                  />
+                  <Select
+                    value={archiveMatchStatus}
+                    style={{ width: 145 }}
+                    onChange={(v) => {
+                      setArchiveMatchStatus(v);
+                      setArchivePage(1);
+                    }}
+                    options={[
+                      { value: "all", label: "全部归类状态" },
+                      ...PRODUCT_MATCH_STATUSES.map((m) => ({ value: m, label: PRODUCT_MATCH_STATUS_LABEL[m] })),
+                    ]}
+                  />
+                </Space>
+
+                <Table
+                  rowKey="youzanProductId"
+                  size="small"
+                  loading={archiveLoading}
+                  columns={archiveColumns}
+                  dataSource={archiveItems}
+                  scroll={{ x: 1320 }}
+                  pagination={{
+                    current: archivePage,
+                    pageSize: 15,
+                    total: archiveTotal,
+                    showTotal: (t) => `共 ${t} 条商品档案`,
+                    onChange: (p) => setArchivePage(p),
+                  }}
+                />
+              </Card>
+            ),
+          },
+          {
             key: "records",
             label: `推荐记录（${recTotal}）`,
             children: (
@@ -1127,30 +1559,54 @@ export default function ProductsPage() {
         {detailProduct && (
           <Space direction="vertical" size={16} style={{ width: "100%" }}>
             <Descriptions size="small" column={1} bordered>
-              <Descriptions.Item label="有赞商品ID">
+              <Descriptions.Item label="商品唯一ID">
                 <code>{detailProduct.youzanProductId}</code>
+                {detailProduct.skuCode ? <span style={{ marginLeft: 8, color: "#8b95a5" }}>ERP编码: {detailProduct.skuCode}</span> : null}
               </Descriptions.Item>
-              <Descriptions.Item label="分类">{detailProduct.productCategory || "—"}</Descriptions.Item>
-              <Descriptions.Item label="规格">{detailProduct.spec || "—"}</Descriptions.Item>
-              <Descriptions.Item label="价格">¥{detailProduct.price}</Descriptions.Item>
-              <Descriptions.Item label="上下架状态">
-                <Tag color={detailProduct.productStatus === "on_sale" ? "success" : "default"}>
-                  {PRODUCT_STATUS_LABEL[detailProduct.productStatus]}
-                </Tag>
+              <Descriptions.Item label="售卖渠道">
+                <Tag color={CHANNEL_COLOR[detailProduct.salesChannel] ?? "default"}>{detailProduct.salesChannel}</Tag>
+                <Tag>{detailProduct.itemType}</Tag>
+                {detailProduct.isBundle && <Tag color="orange">套组</Tag>}
+              </Descriptions.Item>
+              <Descriptions.Item label="一 / 二级分类">
+                {detailProduct.categoryL1 || "—"} / {detailProduct.categoryL2 || "—"}
+                {detailProduct.productLine ? `（产品类别：${detailProduct.productLine}）` : ""}
+              </Descriptions.Item>
+              <Descriptions.Item label="规格与服用">
+                <div>{detailProduct.spec || "—"} {detailProduct.unitSpec ? `（单份 ${detailProduct.unitSpec} × ${detailProduct.packQty || "?"}${detailProduct.unit}）` : ""}</div>
+                {(detailProduct.usageMethod || detailProduct.supplyDays) && (
+                  <div style={{ fontSize: 12, color: "#5f6b7a", marginTop: 2 }}>
+                    用法：{detailProduct.usageMethod || "—"} {detailProduct.supplyDays ? `· 理论服用 ${detailProduct.supplyDays} 天` : ""}
+                  </div>
+                )}
+              </Descriptions.Item>
+              <Descriptions.Item label="售价 / 库存">
+                {detailProduct.price > 0 ? `¥${detailProduct.price}` : "—"} · 库存 {detailProduct.stock}
+              </Descriptions.Item>
+              <Descriptions.Item label="在售与推荐池">
+                <Space size={6} wrap>
+                  <Tag color={SALE_STATE_COLOR[detailProduct.saleState] ?? "default"}>{detailProduct.saleState}</Tag>
+                  <Tag color={detailProduct.inRecommendPool ? "success" : "default"}>
+                    {detailProduct.inRecommendPool ? "独立推荐池：已入池" : "独立推荐池：未入池"}
+                  </Tag>
+                  <Tag>{RECOMMEND_MODE_LABEL[detailProduct.recommendMode]}</Tag>
+                  <Tag>{PRODUCT_MATCH_STATUS_LABEL[detailProduct.matchStatus]}</Tag>
+                </Space>
               </Descriptions.Item>
               <Descriptions.Item label="商品链接">
                 {detailProduct.productUrl ? (
-                  <Space direction="vertical" size={4}>
-                    <Typography.Link href={detailProduct.productUrl} target="_blank" rel="noreferrer">
-                      {detailProduct.productUrl}
-                    </Typography.Link>
-                  </Space>
+                  <Typography.Link href={detailProduct.productUrl} target="_blank" rel="noreferrer">
+                    {detailProduct.productUrl}
+                  </Typography.Link>
                 ) : (
-                  "—"
+                  "—（无在线下单链接）"
                 )}
               </Descriptions.Item>
               <Descriptions.Item label="卖点说明">{detailProduct.highlights || "—"}</Descriptions.Item>
-              <Descriptions.Item label="更新时间">{detailProduct.updatedAt}</Descriptions.Item>
+              <Descriptions.Item label="同步 / 更新时间">
+                {detailProduct.updatedAt}
+                {detailProduct.sourceUpdatedAt ? `（有赞更新：${detailProduct.sourceUpdatedAt}）` : ""}
+              </Descriptions.Item>
             </Descriptions>
 
             <div>
@@ -1182,55 +1638,104 @@ export default function ProductsPage() {
 
       {/* 新增/编辑商品弹窗 */}
       <Modal
-        title={editingProduct ? `编辑商品 ${editingProduct.youzanProductId}` : "新增商品"}
+        title={editingProduct ? `编辑商品档案 ${editingProduct.youzanProductId}` : "新增商品档案"}
         open={productModalOpen}
         onCancel={() => setProductModalOpen(false)}
         onOk={() => void submitProductForm()}
         confirmLoading={productSaving}
-        okText="保存"
+        okText="保存并标为已核验"
+        width={640}
         destroyOnClose
       >
         <Form form={productForm} layout="vertical" preserve={false}>
-          <Form.Item
-            name="youzanProductId"
-            label="有赞商品ID"
-            rules={[{ required: true, message: "请输入有赞商品ID" }]}
-          >
-            <Input disabled={Boolean(editingProduct)} placeholder="例如：YZ-10006" />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                name="youzanProductId"
+                label="商品唯一ID（有赞10位ID 或 门店 MD-xxxx）"
+                rules={[{ required: true, message: "请输入商品ID" }]}
+              >
+                <Input disabled={Boolean(editingProduct)} placeholder="例如：6610078986 或 MD-0130" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="salesChannel" label="售卖渠道" rules={[{ required: true }]}>
+                <Select options={SALES_CHANNELS.map((c) => ({ value: c, label: c }))} />
+              </Form.Item>
+            </Col>
+          </Row>
           <Form.Item name="productName" label="商品名称" rules={[{ required: true, message: "请输入商品名称" }]}>
             <Input placeholder="完整商品名称" />
           </Form.Item>
           <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item name="productCategory" label="商品分类">
-                <Input placeholder="如：钙铁锌营养" />
+            <Col span={8}>
+              <Form.Item name="categoryL1" label="一级分类">
+                <Input placeholder="如：冲剂 / 胶囊 / 积分加钱购" />
               </Form.Item>
             </Col>
-            <Col span={12}>
-              <Form.Item name="spec" label="规格">
-                <Input placeholder="如：60片/瓶" />
+            <Col span={8}>
+              <Form.Item name="categoryL2" label="二级品类">
+                <Input placeholder="如：冲剂 / 饮品类 / 日化用品" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="productLine" label="产品类别">
+                <Input placeholder="如：冲剂 / 西洋参颗粒" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={8}>
+              <Form.Item name="spec" label="商品规格">
+                <Input placeholder="如：冲剂60包" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="usageMethod" label="服用方法">
+                <Input placeholder="如：1包/次，2次/日" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="supplyDays" label="理论服用天数">
+                <Input placeholder="如：30" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={8}>
+              <Form.Item name="price" label="售价（元）">
+                <InputNumber min={0} precision={2} style={{ width: "100%" }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="stock" label="库存数量">
+                <InputNumber min={0} precision={0} style={{ width: "100%" }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="productStatus" label="上下架状态" rules={[{ required: true }]}>
+                <Select options={PRODUCT_STATUSES.map((s) => ({ value: s, label: PRODUCT_STATUS_LABEL[s] }))} />
               </Form.Item>
             </Col>
           </Row>
           <Row gutter={12}>
             <Col span={12}>
-              <Form.Item name="price" label="价格（元）">
-                <InputNumber min={0} precision={2} style={{ width: "100%" }} />
+              <Form.Item name="recommendMode" label="独立推荐池控制" rules={[{ required: true }]}>
+                <Select options={RECOMMEND_MODES.map((m) => ({ value: m, label: RECOMMEND_MODE_LABEL[m] }))} />
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item name="productStatus" label="上下架状态" rules={[{ required: true }]}>
-                <Select options={PRODUCT_STATUSES.map((s) => ({ value: s, label: PRODUCT_STATUS_LABEL[s] }))} />
+              <Form.Item name="skuCode" label="ERP / 商品编码">
+                <Input placeholder="如：13002166" />
               </Form.Item>
             </Col>
           </Row>
           <Form.Item
             name="productUrl"
             label="商品链接（原样填有赞链接，禁止拼接）"
-            extra="必须为 http:// 或 https:// 完整链接，可留空"
+            extra="必须为 http:// 或 https:// 完整链接，线下门店商品可留空"
           >
-            <Input placeholder="https://..." />
+            <Input placeholder="https://h5.youzan.com/v2/goods/..." />
           </Form.Item>
           <Form.Item name="highlights" label="卖点与服用要点（用于本地模板话术）">
             <Input.TextArea rows={2} placeholder="简要说明商品特点，不含违规功效承诺" maxLength={500} showCount />
@@ -1238,62 +1743,58 @@ export default function ProductsPage() {
         </Form>
       </Modal>
 
-      {/* CSV 批量导入弹窗 */}
+      {/* 有赞商品表增量同步弹窗 */}
       <Modal
-        title="商品 CSV 批量导入（T05）"
-        open={importOpen}
-        onCancel={() => setImportOpen(false)}
-        onOk={() => void submitCsvImport()}
-        confirmLoading={importing}
-        okText="开始导入"
-        width={620}
+        title="同步有赞后台商品表（按 10 位商品ID 增量更新）"
+        open={syncOpen}
+        onCancel={() => setSyncOpen(false)}
+        onOk={() => void submitYouzanSync()}
+        confirmLoading={syncing}
+        okText="开始增量同步"
+        width={600}
       >
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <Space>
-              <Button size="small" icon={<DownloadOutlined />} href={api.productTemplateUrl()}>
-                下载 T05 模板 CSV
-              </Button>
-              <label style={{ cursor: "pointer" }}>
-                <input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={handleCsvFileChange} />
-                <span className="ant-btn ant-btn-default ant-btn-sm">
-                  <UploadOutlined /> 选择本地 CSV 文件
-                </span>
-              </label>
-            </Space>
-            <Radio.Group
-              size="small"
-              value={importStrategy}
-              onChange={(e) => setImportStrategy(e.target.value)}
-              options={[
-                { value: "upsert", label: "按商品ID去重更新" },
-                { value: "insert_only", label: "仅新增（跳过已有）" },
-              ]}
-            />
+          <div style={{ fontSize: 13, color: "#5f6b7a", lineHeight: 1.7 }}>
+            直接上传有赞后台导出的「商品列表」Excel（<code>.xlsx / .xls / .csv</code>）：
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              <li>已有商品：按真实 10 位 <code>商品ID</code> 仅更新售价、库存、上下架/销售状态和链接，<strong>不覆盖</strong>人工维护的分类、服用属性、卖点与推荐池设置；</li>
+              <li>新增商品：自动规则初判分类并标为「待复核」，可直接在全量档案中筛选核验。</li>
+            </ul>
           </div>
 
-          <Input.TextArea
-            rows={8}
-            value={csvText}
-            onChange={(e) => setCsvText(e.target.value)}
-            placeholder="也可直接粘贴 CSV 文本（首行为中文表头：有赞商品ID,商品名称,商品分类,规格,价格,上下架状态,商品链接,卖点说明）"
-          />
+          <Space wrap>
+            <label style={{ cursor: "pointer" }}>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                style={{ display: "none" }}
+                onChange={handleYouzanFileChange}
+              />
+              <span className="ant-btn ant-btn-default">
+                <UploadOutlined /> 选择有赞商品表文件
+              </span>
+            </label>
+            {syncFileName && <Tag color="blue">{syncFileName}</Tag>}
+          </Space>
 
-          {importReport && (
+          {syncReport && (
             <Alert
-              type={importReport.errors.length > 0 ? "warning" : "success"}
+              type={syncReport.errors.length > 0 ? "warning" : "success"}
               showIcon
-              message={`共 ${importReport.total} 行：新增 ${importReport.inserted}、更新 ${importReport.updated}、跳过 ${importReport.skipped}、错误 ${importReport.errors.length}`}
+              message={`共处理 ${syncReport.total} 行：更新 ${syncReport.updated} 条，新增 ${syncReport.inserted} 条（待复核 ${syncReport.needsReviewCount} 条）`}
               description={
-                importReport.errors.length > 0 && (
-                  <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12 }}>
-                    {importReport.errors.slice(0, 8).map((e, i) => (
-                      <li key={i}>
-                        第 {e.row} 行：{e.message}
-                      </li>
-                    ))}
-                  </ul>
-                )
+                <div style={{ fontSize: 12 }}>
+                  <div>本次状态变更：新上架 {syncReport.newlyOnSale} 条 / 新下架或售罄 {syncReport.newlyOffSale} 条</div>
+                  {syncReport.errors.length > 0 && (
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                      {syncReport.errors.slice(0, 6).map((e, i) => (
+                        <li key={i}>
+                          第 {e.row} 行：{e.message}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               }
             />
           )}

@@ -215,6 +215,7 @@ export default function AskPage() {
   const [answer, setAnswer] = useState<AnswerResult | null>(null);
   const [draftAnswer, setDraftAnswer] = useState("");
   const [editingDraft, setEditingDraft] = useState(false);
+  const [previewDocHit, setPreviewDocHit] = useState<DocSearchHit | null>(null);
   const [relatedProducts, setRelatedProducts] = useState<ProductItem[]>([]);
   const [docHits, setDocHits] = useState<DocSearchHit[]>([]);
   const autoRan = useRef(false);
@@ -572,7 +573,7 @@ export default function AskPage() {
                     <Typography.Text ellipsis style={{ fontSize: 12.5, display: "block", color: "var(--color-ink)" }}>
                       {item.content}
                     </Typography.Text>
-                    <span style={{ fontSize: 11, color: "var(--color-stone)" }}>{item.time}</span>
+                    <span style={{ fontSize: 12, color: "var(--color-stone)" }}>{item.time}</span>
                   </div>
                 </List.Item>
               )}
@@ -720,13 +721,32 @@ export default function AskPage() {
                     医药合规约束
                   </Tag>
                 )}
-                {answer.sourceKind === "knowledge" && (
-                  <Tag color="processing" style={{ marginInlineEnd: 0 }}>
-                    四库联动
+                {answer.mode === "general_ai" ? (
+                  <Tag color="purple" style={{ marginInlineEnd: 0 }}>
+                    来源：AI 通用知识（无内部库依据）
                   </Tag>
-                )}
+                ) : answer.mode !== "rejected" ? (
+                  <>
+                    {hits.length > 0 && (
+                      <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                        来源：QA 知识库
+                      </Tag>
+                    )}
+                    {docHits.some((d) => d.docKind === "product") && (
+                      <Tag color="cyan" style={{ marginInlineEnd: 0 }}>
+                        来源：产品知识库
+                      </Tag>
+                    )}
+                    {hits.length === 0 && !docHits.some((d) => d.docKind === "product") && relatedProducts.length > 0 && (
+                      <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                        来源：商品推荐池
+                      </Tag>
+                    )}
+                  </>
+                ) : null}
                 {(() => {
-                  const topScore = hits[0]?.score ?? docHits[0]?.score;
+                  const topProductDocScore = docHits.find((d) => d.docKind === "product")?.score;
+                  const topScore = hits[0]?.score ?? topProductDocScore;
                   if (topScore === undefined || answer.mode === "rejected") return null;
                   const pct = Math.round(topScore * 100);
                   if (pct >= 100) {
@@ -796,6 +816,58 @@ export default function AskPage() {
                 style={{ marginBottom: 10 }}
                 message="无内部知识库依据 · 仅供客服参考，严禁直接承诺疗效或替代正规诊疗"
               />
+            )}
+
+            {answer.mode !== "rejected" && answer.mode !== "general_ai" && (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: "7px 10px",
+                  borderRadius: 6,
+                  background: "#f7faf8",
+                  border: "1px solid #e3efe8",
+                  fontSize: 12,
+                  color: "#43534d",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <span style={{ fontWeight: 600, color: "#1c332b" }}>依据来源：</span>
+                {hits.length > 0 ? (
+                  <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                    QA 知识库 · {hits[0].qa.id}「{hits[0].qa.question.slice(0, 22)}
+                    {hits[0].qa.question.length > 22 ? "…" : ""}」
+                    {hits.length > 1 ? ` 等 ${hits.length} 条` : ""}
+                  </Tag>
+                ) : (
+                  <Tag style={{ marginInlineEnd: 0 }}>QA 知识库：未命中</Tag>
+                )}
+                {docHits
+                  .filter((d) => d.docKind === "product")
+                  .slice(0, 4)
+                  .map((d, idx) => (
+                    <Tag
+                      key={`${d.docKind}-${d.docNo}-${idx}`}
+                      color="cyan"
+                      style={{ marginInlineEnd: 0, cursor: "pointer" }}
+                      onClick={() => setPreviewDocHit(d)}
+                    >
+                      产品知识库 · {d.docName}（点看原文）
+                    </Tag>
+                  ))}
+                {relatedProducts.length > 0 && (
+                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                    商品推荐池 · {relatedProducts.length} 款关联商品
+                  </Tag>
+                )}
+                {docHits.some((d) => d.docKind === "medical") && (
+                  <span style={{ fontSize: 12, color: "var(--color-stone)" }}>
+                    （医药古籍仅在右侧供内部查阅，未用于生成本回复）
+                  </span>
+                )}
+              </div>
             )}
 
             {answer.mode === "rejected" ? (
@@ -1143,31 +1215,132 @@ export default function AskPage() {
                   <div className="quote-block">{c.qa.answer}</div>
                 </div>
               ))}
-              {docHits.map((d, idx) => (
-                <div key={`${d.docNo}-${idx}`} style={{ borderTop: "1px dashed var(--color-hairline)", paddingTop: 10 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-ink)", marginBottom: 4 }}>
-                    📖 {d.docName}
+              {docHits
+                .filter((d) => d.docKind === "product")
+                .map((d, idx) => (
+                  <div key={`${d.docNo}-${idx}`} style={{ borderTop: "1px dashed var(--color-hairline)", paddingTop: 10 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-ink)", marginBottom: 4 }}>
+                      📄 {d.docName}
+                    </div>
+                    <Space size={4} wrap style={{ marginBottom: 4 }}>
+                      <Tag color="cyan" style={{ marginInlineEnd: 0, fontSize: 12 }}>
+                        {d.docType}
+                      </Tag>
+                      <span style={{ fontSize: 12, color: "var(--color-stone)" }}>
+                        {d.sectionPath}
+                        {d.pageNo ? ` · 第${d.pageNo}页` : ""}
+                      </span>
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, fontSize: 12, height: "auto" }}
+                        onClick={() => setPreviewDocHit(d)}
+                      >
+                        展开原文
+                      </Button>
+                    </Space>
+                    <div className="quote-block" style={{ fontSize: 12 }}>
+                      {d.content}
+                    </div>
                   </div>
-                  <Space size={4} wrap style={{ marginBottom: 4 }}>
-                    <Tag color={d.docKind === "medical" ? "processing" : "cyan"} style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                      {d.docType}
-                    </Tag>
-                    <span style={{ fontSize: 11, color: "var(--color-stone)" }}>
-                      {d.sectionPath}
-                      {d.pageNo ? ` · 第${d.pageNo}页` : ""}
-                    </span>
+                ))}
+              {docHits.some((d) => d.docKind === "medical") && (
+                <div style={{ borderTop: "1px solid var(--color-hairline)", paddingTop: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-stone)", marginBottom: 8 }}>
+                    医药典籍参考（仅客服内部查阅，不用于对外回复）
+                  </div>
+                  <Space direction="vertical" size={10} style={{ width: "100%" }}>
+                    {docHits
+                      .filter((d) => d.docKind === "medical")
+                      .map((d, idx) => (
+                        <div key={`med-${d.docNo}-${idx}`}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-ink)", marginBottom: 4 }}>
+                            📖 {d.docName}
+                          </div>
+                          <Space size={4} wrap style={{ marginBottom: 4 }}>
+                            <Tag color="geekblue" style={{ marginInlineEnd: 0, fontSize: 12 }}>
+                              {d.docType}
+                            </Tag>
+                            <span style={{ fontSize: 12, color: "var(--color-stone)" }}>
+                              {d.sectionPath}
+                              {d.pageNo ? ` · 检索片段 #${d.pageNo}` : ""}
+                            </span>
+                            <Button
+                              size="small"
+                              type="link"
+                              style={{ padding: 0, fontSize: 12, height: "auto" }}
+                              onClick={() => setPreviewDocHit(d)}
+                            >
+                              展开原文
+                            </Button>
+                          </Space>
+                          <div className="quote-block" style={{ fontSize: 12 }}>
+                            {d.content}
+                          </div>
+                        </div>
+                      ))}
                   </Space>
-                  <div className="quote-block" style={{ fontSize: 12 }}>
-                    {d.content}
-                  </div>
                 </div>
-              ))}
+              )}
             </Space>
           ) : (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="检索后显示已审 QA 原文与说明书片段" />
           )}
         </Card>
       </Col>
+
+      <Modal
+        title={previewDocHit ? `原文溯源：${previewDocHit.docName}` : "原文溯源"}
+        open={Boolean(previewDocHit)}
+        onCancel={() => setPreviewDocHit(null)}
+        footer={[
+          <Button
+            key="go"
+            onClick={() => {
+              const target = previewDocHit?.docKind === "medical" ? "/knowledge/medical" : "/knowledge/product";
+              setPreviewDocHit(null);
+              navigate(target);
+            }}
+          >
+            前往{previewDocHit?.docKind === "medical" ? "医药知识库" : "产品知识库"}
+          </Button>,
+          <Button key="close" type="primary" onClick={() => setPreviewDocHit(null)}>
+            关闭
+          </Button>,
+        ]}
+        width={620}
+      >
+        {previewDocHit && (
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Space size={6} wrap>
+              <Tag color={previewDocHit.docKind === "medical" ? "geekblue" : "cyan"}>{previewDocHit.docType}</Tag>
+              <Tag>{previewDocHit.docNo}</Tag>
+              <Tag>{previewDocHit.sectionPath}</Tag>
+              {previewDocHit.pageNo && (
+                <Tag>{previewDocHit.docKind === "medical" ? `检索片段 #${previewDocHit.pageNo}` : `第 ${previewDocHit.pageNo} 页`}</Tag>
+              )}
+            </Space>
+            <div
+              style={{
+                padding: "12px 14px",
+                borderRadius: 8,
+                background: "#fafaf8",
+                border: "1px solid var(--color-hairline)",
+                whiteSpace: "pre-wrap",
+                lineHeight: 1.8,
+                fontSize: 14,
+                maxHeight: 420,
+                overflowY: "auto",
+              }}
+            >
+              {previewDocHit.content}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--color-stone)" }}>
+              注：此处展示的是 AI 检索命中的原始资料片段；医药典籍阅读器的页码会随字体大小和单/双页排版动态变化，与检索片段编号不同。
+            </div>
+          </Space>
+        )}
+      </Modal>
 
       <Modal
         title="保存为咨询记录（带客户标识）"

@@ -4,6 +4,8 @@ import { QA_STATUS_LABEL, ymd } from "@csw/shared";
 import { HttpError } from "../../infra/http";
 import { currentAgent, requireManager } from "../../infra/auth";
 import { toCsv } from "../../infra/csv";
+import { importQaFromUpload } from "../import/upload-import.service";
+import { buildQaTemplateXlsx } from "../import/xlsx-template";
 import * as repo from "./qa.repo";
 
 export const qaRoutes = Router();
@@ -90,6 +92,40 @@ qaRoutes.get("/export", (req, res) => {
     `attachment; filename="qa-knowledge_${stamp}.csv"; filename*=UTF-8''${encodeURIComponent(filename)}`,
   );
   res.send(csv);
+});
+
+const uploadImportSchema = z.object({
+  fileName: z.string().trim().min(1, "请先选择文件"),
+  fileBase64: z.string().min(1, "文件内容为空"),
+  dryRun: z.boolean().default(true),
+  strategy: z.enum(["insert-only", "upsert"]).default("insert-only"),
+  status: z.enum(["pending", "draft", "published"]).default("pending"),
+});
+
+qaRoutes.get("/template", (_req, res) => {
+  const buf = buildQaTemplateXlsx();
+  const filename = "森山QA知识库_批量导入模板.xlsx";
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="qa-import-template.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+  );
+  res.send(buf);
+});
+
+qaRoutes.post("/import/upload", (req, res) => {
+  const agent = currentAgent(req);
+  const body = uploadImportSchema.parse(req.body);
+  // 只有管理员可直接批量发布，普通客服导入强制进入待审核
+  const status = agent.role === "manager" ? body.status : "pending";
+  const result = importQaFromUpload({
+    fileName: body.fileName,
+    fileBase64: body.fileBase64,
+    dryRun: body.dryRun,
+    strategy: body.strategy,
+    status,
+  });
+  res.json(result);
 });
 
 qaRoutes.get("/:id", (req, res) => {

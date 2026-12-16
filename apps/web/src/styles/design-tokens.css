@@ -43,6 +43,15 @@
     "Segoe UI", "Hiragino Sans GB", sans-serif;
   --font-code-md: "JetBrains Mono", "Cascadia Mono", "Source Code Pro", Consolas, monospace;
 
+  /* 5-tier Typography Scale & Line Heights */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 24px;
+  --leading-tight: 1.35;
+  --leading-normal: 1.7;
+
   /* Radius */
   --radius-xs: 4px;
   --radius-sm: 6px;

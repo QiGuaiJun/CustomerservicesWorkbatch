@@ -29,17 +29,19 @@ export function createSession(agentId: string): { token: string; expiresAt: stri
 export function getSessionAgent(token: string): Agent | null {
   const row = db
     .prepare(
-      `SELECT a.id, a.name, a.role, s.expires_at FROM session s JOIN agent a ON a.id = s.agent_id
+      `SELECT a.id, a.name, a.role, a.phone, a.avatar, s.expires_at FROM session s JOIN agent a ON a.id = s.agent_id
        WHERE s.id = ? AND a.status = 'active'`,
     )
-    .get(digest(token)) as { id: string; name: string; role: AgentRole; expires_at: string } | undefined;
+    .get(digest(token)) as
+    | { id: string; name: string; role: AgentRole; phone: string | null; avatar: string | null; expires_at: string }
+    | undefined;
 
   if (!row) return null;
   if (row.expires_at <= nowText()) {
     destroySession(token);
     return null;
   }
-  return { id: row.id, name: row.name, role: row.role };
+  return { id: row.id, name: row.name, role: row.role, phone: row.phone ?? null, avatar: row.avatar ?? null };
 }
 
 export function destroySession(token: string): void {
@@ -55,13 +57,15 @@ export interface CredentialRow {
   id: string;
   name: string;
   role: AgentRole;
+  phone: string | null;
+  avatar: string | null;
   password_hash: string | null;
   status: string;
 }
 
 export function findAgentByUsername(username: string): CredentialRow | null {
   const row = db
-    .prepare("SELECT id, name, role, password_hash, status FROM agent WHERE id = ?")
+    .prepare("SELECT id, name, role, phone, avatar, password_hash, status FROM agent WHERE id = ?")
     .get(username) as CredentialRow | undefined;
   return row ?? null;
 }

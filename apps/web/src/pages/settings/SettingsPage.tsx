@@ -1,4 +1,4 @@
-import { Alert, App, Button, Card, Space, Table, Tag, Typography } from "antd";
+import { App, Button, Card, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { CopyOutlined, DownloadOutlined } from "@ant-design/icons";
 import {
@@ -111,28 +111,11 @@ export default function SettingsPage() {
 
       <IndexPanel />
 
-      <Alert
-        type="info"
-        showIcon
-        message="WPS 自动写入已暂缓，当前以本地 SQLite 与本地备份为准"
-        description={
-          <div style={{ fontSize: 13, lineHeight: 1.9 }}>
-            <div>
-              业务方确认 WPS 仅作备份用途，且开放平台 API 有硬性门槛：<b>需企业认证开发者账号</b>、WPS 365
-              <b>商业高级版及以上</b>（权限 <code>kso.dbsheet.readwrite</code>）、以及应用需成为目标文件协作者。当前条件不满足，因此不实现自动写入。
-            </div>
-            <div style={{ marginTop: 6 }}>
-              数据安全改由「数据中心 → 本地备份」承担（<code>VACUUM INTO</code> 整库快照，保留 7 份）。下表的 10 张表定义与建表 JSON 保留备用，将来具备条件时可直接使用。
-            </div>
-          </div>
-        }
-      />
-
       <Card
         size="small"
         title={`WPS 建表计划（${plan.length} 张表，${WPS_SHEETS.reduce((s, x) => s + x.fields.length, 0)} 个字段）`}
         extra={
-          <Space>
+          <Space wrap>
             <Button size="small" icon={<CopyOutlined />} onClick={() => void copyAll()}>
               复制请求体
             </Button>

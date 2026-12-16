@@ -4,8 +4,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { EVIDENCE_LEVELS, MEDICAL_DOC_TYPES } from "@csw/shared";
 import { projectRoot } from "../../db/client";
-import { requireManager } from "../../infra/auth";
-import { toCsv } from "../../infra/csv";
+import { currentAgent, requireManager } from "../../infra/auth";
 import { HttpError } from "../../infra/http";
 import {
   createMedicalDoc,
@@ -22,6 +21,8 @@ import {
   updateProductDoc,
 } from "./knowledge.repo";
 import { importPublicDomainBook, searchPublicDomainBooks } from "./public-books.service";
+import { importProductDocsFromUpload } from "../import/upload-import.service";
+import { buildProductDocTemplateXlsx } from "../import/xlsx-template";
 
 export const knowledgeRoutes = Router();
 
@@ -67,31 +68,41 @@ knowledgeRoutes.get("/product", (req, res) => {
 });
 
 knowledgeRoutes.get("/product/template", (_req, res) => {
-  const csv = toCsv(
-    ["产品名称", "有赞商品ID", "产品分类", "成分信息", "规格", "使用说明", "注意事项", "禁忌", "资料版本"],
-    [
-      [
-        "柠檬酸钙维生素D3咀嚼片",
-        "YZ-10001",
-        "钙铁锌营养",
-        "柠檬酸钙、维生素D3",
-        "60片/瓶",
-        "每日1-2片，随餐或餐后嚼服",
-        "不宜超过推荐量或与同类营养素补充剂同时食用",
-        "高钙血症患者禁用",
-        "v1.0",
-      ],
-    ],
+  const buf = buildProductDocTemplateXlsx();
+  const filename = "森山产品知识库_批量导入模板.xlsx";
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="product-doc-template.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`,
   );
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", 'attachment; filename="T09_product_doc_template.csv"');
-  res.send(csv);
+  res.send(buf);
 });
 
 knowledgeRoutes.post("/product/import", (req, res) => {
   requireManager(req);
   const { csvText } = z.object({ csvText: z.string().min(1) }).parse(req.body);
   res.json(importProductDocsCsv(csvText));
+});
+
+knowledgeRoutes.post("/product/import/upload", (req, res) => {
+  const agent = currentAgent(req);
+  const body = z
+    .object({
+      fileName: z.string().trim().min(1, "请先选择文件"),
+      fileBase64: z.string().min(1, "文件内容为空"),
+      dryRun: z.boolean().default(true),
+      autoPublish: z.boolean().default(false),
+    })
+    .parse(req.body);
+  const autoPublish = agent.role === "manager" && body.autoPublish;
+  const result = importProductDocsFromUpload({
+    fileName: body.fileName,
+    fileBase64: body.fileBase64,
+    dryRun: body.dryRun,
+    autoPublish,
+    reviewerId: autoPublish ? agent.id : undefined,
+  });
+  res.json(result);
 });
 
 knowledgeRoutes.get("/product/:no", (req, res) => {

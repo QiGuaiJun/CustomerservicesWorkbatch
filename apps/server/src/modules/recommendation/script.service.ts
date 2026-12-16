@@ -27,8 +27,12 @@ export function buildTemplateScript(
   const meta: string[] = [];
   if (product.spec) meta.push(`规格：${product.spec}`);
   if (product.price > 0) meta.push(`参考价：¥${product.price}`);
+  if (product.supplyDays) meta.push(`参考服用周期：约${product.supplyDays}天`);
   if (meta.length > 0) parts.push(`• ${meta.join("｜")}`);
 
+  if (product.usageMethod && product.usageMethod !== "无法判断") {
+    parts.push(`• 建议用法：${product.usageMethod}`);
+  }
   if (product.highlights) {
     parts.push(`• 产品特点：${product.highlights}`);
   }

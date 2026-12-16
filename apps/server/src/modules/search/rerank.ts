@@ -223,6 +223,25 @@ export async function rerankQaHits(
 }
 
 /**
+ * 确定性诉求-字段一致性校验：
+ * 防止客户问「功效/作用」，而产品说明书只命中「成分/规格/用法」（正文完全没写功效）时被小模型误判高分。
+ */
+function docAnswersQueryIntent(query: string, doc: DocSearchHit): boolean {
+  const q = query.trim();
+  const content = doc.content;
+
+  // 客户明确问「功效/作用/好处/效果」，正文必须真的包含功效/作用/调节/改善/增强/免疫等表述
+  if (/(功效|作用|好处|效果|主治|有什么用|能治|改善什么)/.test(q)) {
+    const hasEfficacyInfo = /(功效|作用|保健功能|增强免疫|免疫调节|缓解|改善|调节|延缓|抗疲劳|补益|滋补|主[：: ]|益气|养阴|补肾|健脾|安神)/.test(
+      content,
+    );
+    if (!hasEfficacyInfo) return false;
+  }
+
+  return true;
+}
+
+/**
  * 对产品说明书/医药书库候选片段做严格相关性过滤，防止未命中时把不相关资料塞进参考回复。
  */
 export async function rerankDocHits(
@@ -237,7 +256,10 @@ export async function rerankDocHits(
     if (contactDocs.length === 0) return [];
   }
 
-  const topDocs = docHits.slice(0, 4);
+  const intentMatchedDocs = docHits.filter((d) => docAnswersQueryIntent(query, d));
+  if (intentMatchedDocs.length === 0) return [];
+
+  const topDocs = intentMatchedDocs.slice(0, 4);
   const lines = topDocs
     .map(
       (d, idx) =>

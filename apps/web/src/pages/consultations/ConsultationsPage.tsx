@@ -220,7 +220,7 @@ export default function ConsultationsPage() {
       render: (v: string, row) => (
         <div>
           <div style={{ fontSize: 13 }}>{v}</div>
-          {row.customerLabel && <div style={{ fontSize: 11, color: "#8b95a5" }}>客户：{row.customerLabel}</div>}
+          {row.customerLabel && <div style={{ fontSize: 12, color: "var(--color-stone)" }}>客户：{row.customerLabel}</div>}
         </div>
       ),
     },
@@ -431,14 +431,14 @@ export default function ConsultationsPage() {
               <Typography.Text strong style={{ fontSize: 13 }}>
                 客户问题
               </Typography.Text>
-              <div style={{ fontSize: 13, marginTop: 6, whiteSpace: "pre-wrap" }}>{detail.question}</div>
+              <div className="csw-prose" style={{ fontSize: 13.5, marginTop: 6 }}>{detail.question}</div>
             </div>
 
             <div>
               <Typography.Text strong style={{ fontSize: 13 }}>
                 采用答案
               </Typography.Text>
-              <div style={{ fontSize: 13, marginTop: 6, whiteSpace: "pre-wrap", color: detail.adoptedAnswer ? "#1f2329" : "#8b95a5" }}>
+              <div className="csw-prose" style={{ fontSize: 13.5, marginTop: 6, color: detail.adoptedAnswer ? "var(--color-ink)" : "var(--color-stone)" }}>
                 {detail.adoptedAnswer || "尚未采用答案"}
               </div>
             </div>
@@ -451,7 +451,7 @@ export default function ConsultationsPage() {
                 <div style={{ marginTop: 6 }}>
                   <Space size={6} wrap>
                     {detail.matchedQaIds.map((id) => (
-                      <Tag key={id} style={{ fontFamily: "monospace", fontSize: 11 }}>
+                      <Tag key={id} style={{ fontFamily: "var(--font-code-md)", fontSize: 12 }}>
                         {id}
                       </Tag>
                     ))}

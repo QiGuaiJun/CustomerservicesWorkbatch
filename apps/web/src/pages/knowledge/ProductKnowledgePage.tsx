@@ -4,6 +4,7 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Col,
   Descriptions,
   Drawer,
@@ -72,7 +73,12 @@ export default function ProductKnowledgePage() {
   const [rejectReason, setRejectReason] = useState("");
 
   const [importOpen, setImportOpen] = useState(false);
-  const [csvText, setCsvText] = useState("");
+  const [importFile, setImportFile] = useState<{ name: string; base64: string } | null>(null);
+  const [importPreview, setImportPreview] = useState<Awaited<ReturnType<typeof api.uploadImportProductDocs>> | null>(
+    null,
+  );
+  const [autoPublish, setAutoPublish] = useState(true);
+  const [previewing, setPreviewing] = useState(false);
   const [importing, setImporting] = useState(false);
 
   const load = useCallback(async () => {
@@ -184,17 +190,50 @@ export default function ProductKnowledgePage() {
     }
   };
 
-  const submitCsv = async () => {
-    if (!csvText.trim()) return;
+  const handleBatchFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const base64 = typeof reader.result === "string" ? reader.result : "";
+      setImportFile({ name: file.name, base64 });
+      setPreviewing(true);
+      try {
+        const res = await api.uploadImportProductDocs({ fileName: file.name, fileBase64: base64, dryRun: true });
+        setImportPreview(res);
+      } catch (err) {
+        setImportPreview(null);
+        message.error(err instanceof Error ? err.message : "解析文件失败");
+      } finally {
+        setPreviewing(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const commitBatchUpload = async () => {
+    if (!importFile) {
+      message.warning("请先选择 Excel 或 CSV 文件");
+      return;
+    }
     setImporting(true);
     try {
-      const r = await api.importProductDocsCsv(csvText);
-      message.success(`导入完成：新增 ${r.inserted} 条（待审核），错误 ${r.errors.length} 条`);
+      const r = await api.uploadImportProductDocs({
+        fileName: importFile.name,
+        fileBase64: importFile.base64,
+        dryRun: false,
+        autoPublish: isManager && autoPublish,
+      });
+      message.success(
+        `导入完成：新增 ${r.inserted} 条${isManager && autoPublish ? "（已发布并建索引）" : "（待审核）"}，跳过 ${r.skipped} 条`,
+      );
       setImportOpen(false);
-      setCsvText("");
+      setImportFile(null);
+      setImportPreview(null);
       void load();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : "导入失败");
+      message.error(err instanceof Error ? err.message : "批量导入失败");
     } finally {
       setImporting(false);
     }
@@ -272,22 +311,22 @@ export default function ProductKnowledgePage() {
 
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
-      <Alert
-        type="info"
-        showIcon
-        message="结构化产品资料库（T09）：保留原始说明书内容与禁忌条款，仅「已发布」资料进入智能问答检索。"
-      />
-
       <Card
         size="small"
         title={`产品资料列表（${rows.length}）`}
         extra={
-          <Space size={8}>
-            {isManager && (
-              <Button size="small" icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
-                CSV 导入
-              </Button>
-            )}
+          <Space size={8} wrap>
+            <Button
+              size="small"
+              icon={<UploadOutlined />}
+              onClick={() => {
+                setImportFile(null);
+                setImportPreview(null);
+                setImportOpen(true);
+              }}
+            >
+              批量导入 (Excel/CSV)
+            </Button>
             <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               新增产品资料
             </Button>
@@ -352,7 +391,7 @@ export default function ProductKnowledgePage() {
             <Descriptions.Item label="原始附件">{detail.sourceFile || "—"}</Descriptions.Item>
             {detail.sourceText && (
               <Descriptions.Item label="原始资料全文">
-                <div style={{ whiteSpace: "pre-wrap", maxHeight: 260, overflowY: "auto", fontSize: 12 }}>
+                <div className="csw-prose" style={{ maxHeight: 260, overflowY: "auto", fontSize: 13 }}>
                   {detail.sourceText}
                 </div>
               </Descriptions.Item>
@@ -453,23 +492,79 @@ export default function ProductKnowledgePage() {
       </Modal>
 
       <Modal
-        title="产品资料 CSV 批量导入（T09）"
+        title="产品知识库批量导入（Excel / CSV）"
+        width={760}
         open={importOpen}
         onCancel={() => setImportOpen(false)}
-        onOk={() => void submitCsv()}
+        onOk={() => void commitBatchUpload()}
         confirmLoading={importing}
-        okText="开始导入"
+        okText="确认批量导入"
+        okButtonProps={{ disabled: !importPreview || importPreview.inserted === 0 }}
       >
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
-          <Button size="small" icon={<DownloadOutlined />} href={api.productDocTemplateUrl()}>
-            下载 T09 模板 CSV
-          </Button>
-          <Input.TextArea
-            rows={7}
-            value={csvText}
-            onChange={(e) => setCsvText(e.target.value)}
-            placeholder="粘贴 CSV 内容（首行为中文表头：产品名称,有赞商品ID,产品分类,成分信息,规格,使用说明,注意事项,禁忌,资料版本）"
-          />
+        <Space direction="vertical" size={14} style={{ width: "100%" }}>
+          <Space wrap align="center">
+            <label style={{ cursor: "pointer" }}>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                style={{ display: "none" }}
+                onChange={handleBatchFileSelect}
+              />
+              <span className="ant-btn ant-btn-primary">
+                <UploadOutlined /> 选择 Excel / CSV 文件
+              </span>
+            </label>
+            <Button icon={<DownloadOutlined />} href={api.productDocTemplateUrl()}>
+              下载 Excel 导入模板（含下拉选项）
+            </Button>
+            {importFile && <Tag color="processing">{importFile.name}</Tag>}
+          </Space>
+
+          {isManager && (
+            <Checkbox checked={autoPublish} onChange={(e) => setAutoPublish(e.target.checked)}>
+              导入后直接审核通过并建立检索索引（勾选后智能问答立即可查）
+            </Checkbox>
+          )}
+
+          {importPreview && (
+            <>
+              <Alert
+                type={importPreview.errors.length > 0 ? "warning" : "success"}
+                showIcon
+                message={`工作表「${importPreview.sheetName}」共 ${importPreview.totalRows} 行：将新增 ${importPreview.inserted} 条 · 跳过 ${importPreview.skipped} 条`}
+                description={
+                  importPreview.errors.length > 0
+                    ? importPreview.errors
+                        .slice(0, 5)
+                        .map((e) => `第 ${e.rowNo} 行：${e.message}`)
+                        .join("；")
+                    : undefined
+                }
+              />
+              <Table
+                rowKey="rowNo"
+                size="small"
+                loading={previewing}
+                pagination={false}
+                scroll={{ y: 240 }}
+                dataSource={importPreview.sample}
+                columns={[
+                  { title: "行", dataIndex: "rowNo", width: 52 },
+                  {
+                    title: "状态",
+                    dataIndex: "action",
+                    width: 72,
+                    render: (v: "insert" | "skip") =>
+                      v === "insert" ? <Tag color="success">新增</Tag> : <Tag>跳过</Tag>,
+                  },
+                  { title: "产品名称", dataIndex: "productName", ellipsis: true },
+                  { title: "分类", dataIndex: "productCategory", width: 100 },
+                  { title: "规格", dataIndex: "specification", width: 110, ellipsis: true },
+                  { title: "说明预览", dataIndex: "instructionsPreview", ellipsis: true },
+                ]}
+              />
+            </>
+          )}
         </Space>
       </Modal>
     </Space>

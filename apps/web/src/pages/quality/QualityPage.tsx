@@ -32,7 +32,6 @@ import {
   ExperimentOutlined,
   ReloadOutlined,
   RobotOutlined,
-  SafetyCertificateOutlined,
   SettingOutlined,
   ThunderboltOutlined,
   WarningOutlined,
@@ -358,14 +357,6 @@ export default function QualityPage() {
 
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
-      <Alert
-        type="info"
-        showIcon
-        icon={<SafetyCertificateOutlined />}
-        message="AI 质检合规红线（J03）：系统仅提示六维度风险与改进建议，高风险记录统一交由管理人员人工复核与辅导，绝不自动处罚。"
-        description="为节省云端模型额度，抽样质检默认采用「零 Token 本地规则快检」；仅当您手动勾选 AI 深度质检时才调用 DeepSeek 模型。"
-      />
-
       <Row gutter={16}>
         <Col xs={12} md={6}>
           <Card size="small">

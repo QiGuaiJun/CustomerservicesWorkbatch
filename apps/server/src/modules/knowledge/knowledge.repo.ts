@@ -570,7 +570,10 @@ export function reviewMedicalDoc(
 // ==================== 资料片段检索（F05/F06 + 问答页联动） ====================
 
 const DOC_QUERY_NOISE =
-  /请问|怎么样|怎么办|怎么|为什么|什么|能不能|可以吗|可以|有没有|是不是|多少|如何|哪里|一下|这个|那个|你们|我们|今天|明天|后天|昨天|[？?！!，,。.\s、：:（）()【】[\]「」""''吗呢啊吧的了么]/g;
+  /请问|怎么样|怎么办|怎么吃|怎么喝|怎么用|怎么|为什么|什么|能不能|可以吗|可以|有没有|是不是|多少|如何服用|如何|哪里|一下|这个|那个|你们|我们|今天|明天|后天|昨天|有什么|是什么|功效与作用|功效作用|功效|作用|好处|效果|用途|主治|用法用量|用法|用量|服用方法|服用|禁忌|注意事项|注意|成分|配料|规格|价格|多少钱|介绍|说明|适合|人群|推荐|[？?！!，,。.\s、：:（）()【】[\]「」""''吗呢啊吧的了么]/g;
+
+/** 古籍中常见的“复方配料顺带提及”特征，用于降低非主药条文的误命中 */
+const PRESCRIPTION_LIST_NOISE = /共为末|每服|煎汤送下|酒调服|为丸|水煎服|一两|五钱|二两|三钱/;
 
 function tokenizeChars(text: string): { singles: Set<string>; bigrams: Set<string> } {
   const clean = text.toLowerCase().replace(/[^\u4e00-\u9fa5a-z0-9]/g, "");
@@ -591,6 +594,7 @@ function scoreChunk(query: string, chunk: ChunkRow): number {
 
   const title = `${chunk.doc_name} ${chunk.section_path}`.toLowerCase();
   const haystack = `${chunk.doc_name} ${chunk.section_path} ${chunk.content}`;
+  const hayLower = haystack.toLowerCase();
   const cTok = tokenizeChars(haystack);
 
   let singleHit = 0;
@@ -607,14 +611,19 @@ function scoreChunk(query: string, chunk: ChunkRow): number {
     return 0;
   }
 
+  const qLower = effectiveQuery.toLowerCase();
+  const inTitle = qLower.length >= 2 && title.includes(qLower);
+  const inBody = qLower.length >= 2 && hayLower.includes(qLower);
+
+  // 古籍医药库严格主词约束：3~6字明确主词（如“马鹿茸”“铁皮石斛”）若正文/标题中未整词出现，禁止仅靠子词拆字误捞
+  if (chunk.doc_kind === "medical" && qLower.length >= 3 && qLower.length <= 6 && !inTitle && !inBody) {
+    return 0;
+  }
+
   const sScore = singleHit / qTok.singles.size;
   const bScore = qTok.bigrams.size > 0 ? bigramHit / qTok.bigrams.size : sScore;
   // 以连续双字词命中率为主，大幅压低散落单字权重
   let score = 0.15 * sScore + 0.85 * bScore;
-
-  const qLower = effectiveQuery.toLowerCase();
-  const inTitle = qLower.length >= 2 && title.includes(qLower);
-  const inBody = qLower.length >= 2 && haystack.toLowerCase().includes(qLower);
 
   if (inTitle) {
     score = Math.min(1, score + 0.3);
@@ -623,6 +632,11 @@ function scoreChunk(query: string, chunk: ChunkRow): number {
   } else if (qTok.bigrams.size >= 3 && bigramHit === 1) {
     // 较长问句只偶然碰上 1 个双字词且不在标题中，压低得分防误命中
     score = Math.min(score, 0.28);
+  }
+
+  // 古籍中仅作为复方配料顺带提及（如“鹿茸一两…共为末”）而非主条目时降权
+  if (chunk.doc_kind === "medical" && !inTitle && PRESCRIPTION_LIST_NOISE.test(chunk.content)) {
+    score *= 0.5;
   }
 
   return Math.round(score * 1000) / 1000;

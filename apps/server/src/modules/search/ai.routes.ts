@@ -72,10 +72,10 @@ aiRoutes.post("/search", async (req, res, next) => {
       : await rerankQaHits(query, understood, mergedCandidates, 5);
 
     const nonBiz = nonBizRaw && !isReliable(hits);
-    const rawDocPrimary = nonBiz ? [] : searchDocChunks({ query, docKind: "all", limit: 4, minScore: 0.4 });
+    const rawDocPrimary = nonBiz ? [] : searchDocChunks({ query, docKind: "all", limit: 6, minScore: 0.45 });
     const rawDocByProduct =
       !nonBiz && understood.product
-        ? searchDocChunks({ query: understood.product, docKind: "all", limit: 4, minScore: 0.4 })
+        ? searchDocChunks({ query: understood.product, docKind: "all", limit: 6, minScore: 0.45 })
         : [];
     const docByKey = new Map<string, (typeof rawDocPrimary)[number]>();
     for (const d of [...rawDocPrimary, ...rawDocByProduct]) {
@@ -83,11 +83,14 @@ aiRoutes.post("/search", async (req, res, next) => {
       const prev = docByKey.get(k);
       if (!prev || d.score > prev.score) docByKey.set(k, d);
     }
-    const mergedRawDocs = [...docByKey.values()].sort((a, b) => b.score - a.score).slice(0, 4);
+    const mergedRawDocs = [...docByKey.values()].sort((a, b) => b.score - a.score).slice(0, 6);
     const docHits = nonBiz ? [] : await rerankDocHits(query, understood, mergedRawDocs);
 
-    // 仅当有真实 QA/资料命中或明确问及具体产品（非联系方式未命中）时才展示关联商品，避免未命中时误导
-    const hasEvidence = hits.length > 0 || docHits.length > 0;
+    // 医药古籍（docKind === "medical"）仅作为右侧内部查阅参考，严禁直接喂给 AI 生成对外客服回复
+    const productDocHits = docHits.filter((d) => d.docKind === "product");
+
+    // 仅当有真实 QA / 产品说明书命中或明确问及具体产品（非联系方式未命中）时才展示关联商品
+    const hasEvidence = hits.length > 0 || productDocHits.length > 0;
     const productIds = hits
       .map((h) => h.qa.relatedProductId)
       .filter((id): id is string => Boolean(id));
@@ -104,7 +107,7 @@ aiRoutes.post("/search", async (req, res, next) => {
     ].slice(0, 6);
 
     const answer = await generateAnswer(query, hits, {
-      docHits,
+      docHits: productDocHits,
       products: hasEvidence ? queriedProducts : [],
       history,
       naturalMedical: naturalMedical ?? true,

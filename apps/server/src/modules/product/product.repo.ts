@@ -1,7 +1,16 @@
-import { nowText, type ProductItem, type ProductStatus, type QaItem, type QaStatus } from "@csw/shared";
+import {
+  nowText,
+  type ProductItem,
+  type ProductMatchStatus,
+  type ProductStatus,
+  type QaItem,
+  type QaStatus,
+  type RecommendMode,
+} from "@csw/shared";
 import { db, withTransaction } from "../../db/client";
 import { recordOutbox } from "../../infra/outbox";
 import { HttpError } from "../../infra/http";
+import { computeInRecommendPool } from "./product-catalog.service";
 
 interface ProductRow {
   youzan_product_id: string;
@@ -13,22 +22,81 @@ interface ProductRow {
   product_url: string;
   image_url: string | null;
   highlights: string | null;
+  sales_channel?: string;
+  sku_code?: string;
+  item_type?: string;
+  sale_state?: string;
+  stock?: number;
+  category_l1?: string;
+  category_l2?: string;
+  product_line?: string;
+  unit_spec?: string;
+  pack_qty?: string;
+  daily_dosage?: string;
+  usage_method?: string;
+  supply_days?: string;
+  unit?: string;
+  is_bundle?: number;
+  recommend_mode?: RecommendMode;
+  is_pinned?: number;
+  match_status?: ProductMatchStatus;
+  source_updated_at?: string | null;
   created_at: string;
   updated_at: string;
   sync_state: ProductItem["syncState"];
 }
 
 function toProduct(row: ProductRow): ProductItem {
+  const salesChannel = row.sales_channel || "云购商城";
+  const saleState = row.sale_state || (row.product_status === "on_sale" ? "销售中" : "仓库中（下架）");
+  const itemType = row.item_type || "实物商品";
+  const categoryL1 = row.category_l1 ?? "";
+  const categoryL2 = row.category_l2 ?? "";
+  const recommendMode: RecommendMode =
+    row.recommend_mode === "force_in" || row.recommend_mode === "force_out" ? row.recommend_mode : "auto";
+  const matchStatus: ProductMatchStatus =
+    row.match_status === "auto_inferred" || row.match_status === "manual" ? row.match_status : "matched";
+
+  const inRecommendPool = computeInRecommendPool({
+    productName: row.product_name,
+    productStatus: row.product_status,
+    salesChannel,
+    saleState,
+    itemType,
+    categoryL1,
+    recommendMode,
+  });
+
   return {
     youzanProductId: row.youzan_product_id,
     productName: row.product_name,
-    productCategory: row.product_category,
+    productCategory: row.product_category || categoryL2 || categoryL1,
     spec: row.spec,
     price: Number(row.price),
     productStatus: row.product_status,
     productUrl: row.product_url,
     imageUrl: row.image_url,
     highlights: row.highlights,
+    salesChannel,
+    skuCode: row.sku_code ?? "",
+    itemType,
+    saleState,
+    stock: Number(row.stock ?? 0),
+    categoryL1,
+    categoryL2,
+    productLine: row.product_line ?? "",
+    unitSpec: row.unit_spec ?? "",
+    packQty: row.pack_qty ?? "",
+    dailyDosage: row.daily_dosage ?? "",
+    usageMethod: row.usage_method ?? "",
+    supplyDays: row.supply_days ?? "",
+    unit: row.unit ?? "",
+    isBundle: row.is_bundle === 1,
+    recommendMode,
+    isPinned: row.is_pinned === 1,
+    matchStatus,
+    sourceUpdatedAt: row.source_updated_at ?? null,
+    inRecommendPool,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     syncState: row.sync_state,
@@ -36,53 +104,111 @@ function toProduct(row: ProductRow): ProductItem {
 }
 
 export interface ProductQuery {
+  view?: "pool" | "archive";
   keyword?: string;
   category?: string;
+  categoryL1?: string;
+  categoryL2?: string;
+  salesChannel?: string;
+  saleState?: string;
+  matchStatus?: string;
+  recommendMode?: string;
   status?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface ProductCatalogStats {
+  totalArchive: number;
+  inPool: number;
+  onSale: number;
+  offSale: number;
+  offlineStore: number;
+  needsReview: number;
+}
+
+export function listAllProducts(): ProductItem[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM product
+       ORDER BY is_pinned DESC, CASE product_status WHEN 'on_sale' THEN 0 ELSE 1 END, sales_channel ASC, updated_at DESC`,
+    )
+    .all() as unknown as ProductRow[];
+  return rows.map(toProduct);
 }
 
 export function listProducts(query: ProductQuery = {}): {
   items: ProductItem[];
   total: number;
   categories: string[];
+  categoriesL1: string[];
+  categoriesL2: string[];
+  channels: string[];
+  saleStates: string[];
+  stats: ProductCatalogStats;
 } {
-  const where: string[] = [];
-  const params: Array<string | number> = [];
+  const allItems = listAllProducts();
 
-  if (query.status && query.status !== "all") {
-    where.push("product_status = ?");
-    params.push(query.status);
-  }
-  if (query.category && query.category !== "all") {
-    where.push("product_category = ?");
-    params.push(query.category);
-  }
-  if (query.keyword?.trim()) {
-    const kw = `%${query.keyword.trim()}%`;
-    where.push("(youzan_product_id LIKE ? OR product_name LIKE ? OR spec LIKE ? OR product_category LIKE ?)");
-    params.push(kw, kw, kw, kw);
+  const stats: ProductCatalogStats = {
+    totalArchive: allItems.length,
+    inPool: 0,
+    onSale: 0,
+    offSale: 0,
+    offlineStore: 0,
+    needsReview: 0,
+  };
+  const catSet = new Set<string>();
+  const catL1Set = new Set<string>();
+  const catL2Set = new Set<string>();
+  const chSet = new Set<string>();
+  const stateSet = new Set<string>();
+
+  for (const p of allItems) {
+    if (p.inRecommendPool) stats.inPool += 1;
+    if (p.productStatus === "on_sale") stats.onSale += 1;
+    else stats.offSale += 1;
+    if (p.salesChannel.includes("森宇会员")) stats.offlineStore += 1;
+    if (p.matchStatus === "auto_inferred") stats.needsReview += 1;
+    if (p.productCategory) catSet.add(p.productCategory);
+    if (p.categoryL1) catL1Set.add(p.categoryL1);
+    if (p.categoryL2) catL2Set.add(p.categoryL2);
+    if (p.salesChannel) chSet.add(p.salesChannel);
+    if (p.saleState) stateSet.add(p.saleState);
   }
 
-  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const totalRow = db.prepare(`SELECT COUNT(*) AS c FROM product ${whereSql}`).get(...params) as { c: number };
+  const kw = query.keyword?.trim().toLowerCase() ?? "";
+  const filtered = allItems.filter((p) => {
+    if (query.view === "pool" && !p.inRecommendPool) return false;
+    if (query.status && query.status !== "all" && p.productStatus !== query.status) return false;
+    if (query.salesChannel && query.salesChannel !== "all" && p.salesChannel !== query.salesChannel) return false;
+    if (query.saleState && query.saleState !== "all" && p.saleState !== query.saleState) return false;
+    if (query.category && query.category !== "all" && p.productCategory !== query.category && p.categoryL2 !== query.category) {
+      return false;
+    }
+    if (query.categoryL1 && query.categoryL1 !== "all" && p.categoryL1 !== query.categoryL1) return false;
+    if (query.categoryL2 && query.categoryL2 !== "all" && p.categoryL2 !== query.categoryL2) return false;
+    if (query.matchStatus && query.matchStatus !== "all" && p.matchStatus !== query.matchStatus) return false;
+    if (query.recommendMode && query.recommendMode !== "all" && p.recommendMode !== query.recommendMode) return false;
+    if (kw) {
+      const hay = `${p.youzanProductId} ${p.skuCode} ${p.productName} ${p.spec} ${p.productCategory} ${p.categoryL1} ${p.categoryL2} ${p.productLine} ${p.salesChannel}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
   const page = Math.max(1, query.page ?? 1);
   const pageSize = Math.min(200, Math.max(1, query.pageSize ?? 20));
   const offset = (page - 1) * pageSize;
 
-  const rows = db
-    .prepare(`SELECT * FROM product ${whereSql} ORDER BY CASE product_status WHEN 'on_sale' THEN 0 ELSE 1 END, updated_at DESC LIMIT ? OFFSET ?`)
-    .all(...params, pageSize, offset) as unknown as ProductRow[];
-
-  const catRows = db
-    .prepare("SELECT DISTINCT product_category AS c FROM product WHERE product_category <> '' ORDER BY product_category ASC")
-    .all() as unknown as Array<{ c: string }>;
-
   return {
-    items: rows.map(toProduct),
-    total: totalRow.c,
-    categories: catRows.map((r) => r.c),
+    items: filtered.slice(offset, offset + pageSize),
+    total: filtered.length,
+    categories: [...catSet].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    categoriesL1: [...catL1Set].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    categoriesL2: [...catL2Set].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    channels: [...chSet],
+    saleStates: [...stateSet],
+    stats,
   };
 }
 
@@ -155,16 +281,14 @@ export function searchProductsByQuery(query: string, limit = 4): ProductItem[] {
   const termList = [...tokens].slice(0, 12);
   if (termList.length === 0) return [];
 
-  const rows = db
-    .prepare("SELECT * FROM product WHERE product_status = 'on_sale'")
-    .all() as unknown as ProductRow[];
+  const poolProducts = listAllProducts().filter((p) => p.inRecommendPool);
 
-  const scored: Array<{ row: ProductRow; score: number }> = [];
-  for (const row of rows) {
-    const name = row.product_name.toLowerCase();
-    const cat = row.product_category.toLowerCase();
-    const extra = `${row.spec} ${row.highlights ?? ""}`.toLowerCase();
-    let score = 0;
+  const scored: Array<{ item: ProductItem; score: number }> = [];
+  for (const item of poolProducts) {
+    const name = item.productName.toLowerCase();
+    const cat = `${item.productCategory} ${item.categoryL1} ${item.categoryL2} ${item.productLine}`.toLowerCase();
+    const extra = `${item.spec} ${item.usageMethod} ${item.highlights ?? ""}`.toLowerCase();
+    let score = item.isPinned ? 1.2 : 0;
     let nameHit = false;
     for (const t of termList) {
       const tl = t.toLowerCase();
@@ -172,20 +296,21 @@ export function searchProductsByQuery(query: string, limit = 4): ProductItem[] {
         score += tl.length >= 3 ? 4 : 2.5;
         nameHit = true;
       } else if (cat.includes(tl)) {
-        score += 1.5;
+        score += 1.8;
+        nameHit = true;
       } else if (extra.includes(tl)) {
         score += 1;
       }
     }
     if (nameHit && score >= 2.5) {
-      scored.push({ row, score });
+      scored.push({ item, score });
     }
   }
 
   return scored
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
-    .map((s) => toProduct(s.row));
+    .map((s) => s.item);
 }
 
 interface RelatedQaRow {
@@ -244,6 +369,24 @@ export interface UpsertProductInput {
   productUrl?: string;
   imageUrl?: string | null;
   highlights?: string | null;
+  salesChannel?: string;
+  skuCode?: string;
+  itemType?: string;
+  saleState?: string;
+  stock?: number;
+  categoryL1?: string;
+  categoryL2?: string;
+  productLine?: string;
+  unitSpec?: string;
+  packQty?: string;
+  dailyDosage?: string;
+  usageMethod?: string;
+  supplyDays?: string;
+  unit?: string;
+  isBundle?: boolean;
+  recommendMode?: RecommendMode;
+  isPinned?: boolean;
+  matchStatus?: ProductMatchStatus;
 }
 
 /** 校验商品链接：只接受原始 http(s) 链接或空字符串，禁止自行拼接 */
@@ -259,30 +402,60 @@ export function normalizeProductUrl(raw?: string | null): string {
 export function upsertProduct(input: UpsertProductInput): { item: ProductItem; created: boolean } {
   const id = input.youzanProductId.trim();
   const name = input.productName.trim();
-  if (!id) throw new HttpError(400, "有赞商品ID不能为空", "invalid_product_id");
+  if (!id) throw new HttpError(400, "商品ID不能为空", "invalid_product_id");
   if (!name) throw new HttpError(400, "商品名称不能为空", "invalid_product_name");
 
   const url = normalizeProductUrl(input.productUrl);
   const price = Number.isFinite(input.price) ? Math.max(0, Number(input.price)) : 0;
+  const stock = Number.isFinite(input.stock) ? Math.max(0, Math.floor(Number(input.stock))) : 0;
+  const status = input.productStatus ?? "on_sale";
+  const saleState = input.saleState?.trim() || (status === "on_sale" ? "销售中" : "仓库中（下架）");
+  const salesChannel = input.salesChannel?.trim() || "云购商城";
+  const categoryL1 = (input.categoryL1 ?? "").trim();
+  const categoryL2 = (input.categoryL2 ?? "").trim();
+  const productCategory = (input.productCategory ?? "").trim() || categoryL2 || categoryL1;
 
   const created = withTransaction((): boolean => {
-    const existing = db.prepare("SELECT youzan_product_id FROM product WHERE youzan_product_id = ?").get(id);
+    const existing = getProduct(id);
     const now = nowText();
     if (existing) {
       db.prepare(
         `UPDATE product
          SET product_name = ?, product_category = ?, spec = ?, price = ?, product_status = ?,
-             product_url = ?, image_url = ?, highlights = ?, updated_at = ?, sync_state = 'dirty'
+             product_url = ?, image_url = ?, highlights = ?,
+             sales_channel = ?, sku_code = ?, item_type = ?, sale_state = ?, stock = ?,
+             category_l1 = ?, category_l2 = ?, product_line = ?,
+             unit_spec = ?, pack_qty = ?, daily_dosage = ?, usage_method = ?, supply_days = ?, unit = ?,
+             is_bundle = ?, recommend_mode = ?, is_pinned = ?, match_status = ?,
+             updated_at = ?, sync_state = 'dirty'
          WHERE youzan_product_id = ?`,
       ).run(
         name,
-        (input.productCategory ?? "").trim(),
-        (input.spec ?? "").trim(),
+        productCategory || existing.productCategory,
+        input.spec !== undefined ? input.spec.trim() : existing.spec,
         price,
-        input.productStatus ?? "on_sale",
-        url,
-        input.imageUrl?.trim() || null,
-        input.highlights?.trim() || null,
+        status,
+        url || existing.productUrl,
+        input.imageUrl !== undefined ? input.imageUrl?.trim() || null : existing.imageUrl,
+        input.highlights !== undefined ? input.highlights?.trim() || null : existing.highlights,
+        input.salesChannel !== undefined ? salesChannel : existing.salesChannel,
+        input.skuCode !== undefined ? input.skuCode.trim() : existing.skuCode,
+        input.itemType !== undefined ? input.itemType.trim() : existing.itemType,
+        input.saleState !== undefined ? saleState : existing.saleState,
+        input.stock !== undefined ? stock : existing.stock,
+        input.categoryL1 !== undefined ? categoryL1 : existing.categoryL1,
+        input.categoryL2 !== undefined ? categoryL2 : existing.categoryL2,
+        input.productLine !== undefined ? input.productLine.trim() : existing.productLine,
+        input.unitSpec !== undefined ? input.unitSpec.trim() : existing.unitSpec,
+        input.packQty !== undefined ? input.packQty.trim() : existing.packQty,
+        input.dailyDosage !== undefined ? input.dailyDosage.trim() : existing.dailyDosage,
+        input.usageMethod !== undefined ? input.usageMethod.trim() : existing.usageMethod,
+        input.supplyDays !== undefined ? input.supplyDays.trim() : existing.supplyDays,
+        input.unit !== undefined ? input.unit.trim() : existing.unit,
+        input.isBundle !== undefined ? (input.isBundle ? 1 : 0) : existing.isBundle ? 1 : 0,
+        input.recommendMode ?? existing.recommendMode,
+        input.isPinned !== undefined ? (input.isPinned ? 1 : 0) : existing.isPinned ? 1 : 0,
+        input.matchStatus ?? existing.matchStatus,
         now,
         id,
       );
@@ -292,18 +465,39 @@ export function upsertProduct(input: UpsertProductInput): { item: ProductItem; c
 
     db.prepare(
       `INSERT INTO product
-        (youzan_product_id, product_name, product_category, spec, price, product_status, product_url, image_url, highlights, created_at, updated_at, sync_state)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'dirty')`,
+        (youzan_product_id, product_name, product_category, spec, price, product_status, product_url, image_url, highlights,
+         sales_channel, sku_code, item_type, sale_state, stock, category_l1, category_l2, product_line,
+         unit_spec, pack_qty, daily_dosage, usage_method, supply_days, unit, is_bundle,
+         recommend_mode, is_pinned, match_status, created_at, updated_at, sync_state)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'dirty')`,
     ).run(
       id,
       name,
-      (input.productCategory ?? "").trim(),
+      productCategory,
       (input.spec ?? "").trim(),
       price,
-      input.productStatus ?? "on_sale",
+      status,
       url,
       input.imageUrl?.trim() || null,
       input.highlights?.trim() || null,
+      salesChannel,
+      (input.skuCode ?? "").trim(),
+      (input.itemType ?? "实物商品").trim(),
+      saleState,
+      stock,
+      categoryL1,
+      categoryL2,
+      (input.productLine ?? "").trim(),
+      (input.unitSpec ?? "").trim(),
+      (input.packQty ?? "").trim(),
+      (input.dailyDosage ?? "").trim(),
+      (input.usageMethod ?? "").trim(),
+      (input.supplyDays ?? "").trim(),
+      (input.unit ?? "").trim(),
+      input.isBundle ? 1 : 0,
+      input.recommendMode ?? "auto",
+      input.isPinned ? 1 : 0,
+      input.matchStatus ?? "manual",
       now,
       now,
     );
@@ -325,6 +519,24 @@ export interface UpdateProductPatch {
   productUrl?: string;
   imageUrl?: string | null;
   highlights?: string | null;
+  salesChannel?: string;
+  skuCode?: string;
+  itemType?: string;
+  saleState?: string;
+  stock?: number;
+  categoryL1?: string;
+  categoryL2?: string;
+  productLine?: string;
+  unitSpec?: string;
+  packQty?: string;
+  dailyDosage?: string;
+  usageMethod?: string;
+  supplyDays?: string;
+  unit?: string;
+  isBundle?: boolean;
+  recommendMode?: RecommendMode;
+  isPinned?: boolean;
+  matchStatus?: ProductMatchStatus;
 }
 
 export function updateProduct(youzanProductId: string, patch: UpdateProductPatch): ProductItem {
@@ -333,24 +545,64 @@ export function updateProduct(youzanProductId: string, patch: UpdateProductPatch
 
   const nextUrl = patch.productUrl !== undefined ? normalizeProductUrl(patch.productUrl) : current.productUrl;
   const nextPrice = patch.price !== undefined ? Math.max(0, Number(patch.price)) : current.price;
+  const nextStock = patch.stock !== undefined ? Math.max(0, Math.floor(Number(patch.stock))) : current.stock;
   const nextName = patch.productName !== undefined ? patch.productName.trim() : current.productName;
   if (!nextName) throw new HttpError(400, "商品名称不能为空", "invalid_product_name");
+
+  const nextCatL1 = patch.categoryL1 !== undefined ? patch.categoryL1.trim() : current.categoryL1;
+  const nextCatL2 = patch.categoryL2 !== undefined ? patch.categoryL2.trim() : current.categoryL2;
+  const nextCategory =
+    patch.productCategory !== undefined
+      ? patch.productCategory.trim()
+      : nextCatL2 || nextCatL1 || current.productCategory;
+  const nextStatus = patch.productStatus ?? current.productStatus;
+  const nextSaleState =
+    patch.saleState !== undefined
+      ? patch.saleState.trim()
+      : patch.productStatus !== undefined
+        ? patch.productStatus === "on_sale"
+          ? "销售中"
+          : "仓库中（下架）"
+        : current.saleState;
 
   withTransaction(() => {
     db.prepare(
       `UPDATE product
        SET product_name = ?, product_category = ?, spec = ?, price = ?, product_status = ?,
-           product_url = ?, image_url = ?, highlights = ?, updated_at = ?, sync_state = 'dirty'
+           product_url = ?, image_url = ?, highlights = ?,
+           sales_channel = ?, sku_code = ?, item_type = ?, sale_state = ?, stock = ?,
+           category_l1 = ?, category_l2 = ?, product_line = ?,
+           unit_spec = ?, pack_qty = ?, daily_dosage = ?, usage_method = ?, supply_days = ?, unit = ?,
+           is_bundle = ?, recommend_mode = ?, is_pinned = ?, match_status = ?,
+           updated_at = ?, sync_state = 'dirty'
        WHERE youzan_product_id = ?`,
     ).run(
       nextName,
-      patch.productCategory !== undefined ? patch.productCategory.trim() : current.productCategory,
+      nextCategory,
       patch.spec !== undefined ? patch.spec.trim() : current.spec,
       nextPrice,
-      patch.productStatus ?? current.productStatus,
+      nextStatus,
       nextUrl,
       patch.imageUrl !== undefined ? patch.imageUrl?.trim() || null : current.imageUrl,
       patch.highlights !== undefined ? patch.highlights?.trim() || null : current.highlights,
+      patch.salesChannel !== undefined ? patch.salesChannel.trim() : current.salesChannel,
+      patch.skuCode !== undefined ? patch.skuCode.trim() : current.skuCode,
+      patch.itemType !== undefined ? patch.itemType.trim() : current.itemType,
+      nextSaleState,
+      nextStock,
+      nextCatL1,
+      nextCatL2,
+      patch.productLine !== undefined ? patch.productLine.trim() : current.productLine,
+      patch.unitSpec !== undefined ? patch.unitSpec.trim() : current.unitSpec,
+      patch.packQty !== undefined ? patch.packQty.trim() : current.packQty,
+      patch.dailyDosage !== undefined ? patch.dailyDosage.trim() : current.dailyDosage,
+      patch.usageMethod !== undefined ? patch.usageMethod.trim() : current.usageMethod,
+      patch.supplyDays !== undefined ? patch.supplyDays.trim() : current.supplyDays,
+      patch.unit !== undefined ? patch.unit.trim() : current.unit,
+      patch.isBundle !== undefined ? (patch.isBundle ? 1 : 0) : current.isBundle ? 1 : 0,
+      patch.recommendMode ?? current.recommendMode,
+      patch.isPinned !== undefined ? (patch.isPinned ? 1 : 0) : current.isPinned ? 1 : 0,
+      patch.matchStatus ?? current.matchStatus,
       nowText(),
       youzanProductId,
     );

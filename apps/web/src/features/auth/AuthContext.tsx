@@ -9,6 +9,8 @@ interface AuthValue {
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshAgent: () => Promise<void>;
+  setAgentDirect: (next: Agent) => void;
 }
 
 const AuthContext = createContext<AuthValue | null>(null);
@@ -45,7 +47,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAgent(null);
   }, []);
 
-  const value = useMemo<AuthValue>(() => ({ agent, loading, login, logout }), [agent, loading, login, logout]);
+  const refreshAgent = useCallback(async () => {
+    try {
+      const res = await api.me();
+      setAgent(res.agent);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setAgentDirect = useCallback((next: Agent) => {
+    setAgent(next);
+  }, []);
+
+  const value = useMemo<AuthValue>(
+    () => ({ agent, loading, login, logout, refreshAgent, setAgentDirect }),
+    [agent, loading, login, logout, refreshAgent, setAgentDirect],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

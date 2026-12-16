@@ -357,13 +357,51 @@ async function generateFromExtraKnowledge(
     },
   ];
 
+/**
+ * 事后防幻觉硬校验：
+ * 若模型在回复中编造了内部参考资料里根本没有出现的功效/治病词（如补肾阳、壮阳、强筋骨、治病等），直接拦截。
+ */
+const FABRICATED_CLAIM_TERMS = [
+  "补肾阳",
+  "壮阳",
+  "疗痿",
+  "强筋骨",
+  "益精血",
+  "补气血",
+  "活血化瘀",
+  "清热解毒",
+  "抗癌",
+  "防癌",
+  "降血压",
+  "降血糖",
+  "降血脂",
+  "根治",
+  "治愈",
+];
+
+function hasFabricatedClaims(replyText: string, sourceBundle: string): boolean {
+  for (const term of FABRICATED_CLAIM_TERMS) {
+    if (replyText.includes(term) && !sourceBundle.includes(term)) {
+      return true;
+    }
+  }
+  return false;
+}
+
   const result = await withFailover(
     "generate",
     async (resolved) => {
       try {
-        const res = await resolved.provider.chat(messages, { temperature: 0.2 });
-        const text = sanitizeCustomerReply(res.content.trim(), sourceBundle);
+        const res = await resolved.provider.chat(messages, { temperature: 0.1 });
+        const raw = res.content.trim();
+        if (!raw || raw.includes("INSUFFICIENT_SOURCE")) {
+          return { ok: false as const, error: "资料不足以回答该问题", transport: false };
+        }
+        const text = sanitizeCustomerReply(raw, sourceBundle);
         if (!text) return { ok: false as const, error: "模型返回空内容", transport: false };
+        if (hasFabricatedClaims(text, sourceBundle)) {
+          return { ok: false as const, error: "检测到模型编造了资料未记载的功效表述，已自动拦截", transport: false };
+        }
         return { ok: true as const, value: { text, provider: resolved.model, usage: res.usage } };
       } catch (err) {
         return {

@@ -256,6 +256,8 @@ export interface AgentAdminItem {
   id: string;
   username: string;
   name: string;
+  phone: string | null;
+  avatar: string | null;
   role: "agent" | "manager";
   status: "active" | "disabled";
   createdAt: string;
@@ -270,16 +272,36 @@ export const api = {
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   listAgents: () => request<{ items: AgentAdminItem[] }>("/auth/agents"),
-  createAgent: (body: { id: string; name: string; role: "agent" | "manager"; password?: string }) =>
-    request<{ item: AgentAdminItem }>("/auth/agents", { method: "POST", body: JSON.stringify(body) }),
+  createAgent: (body: {
+    id: string;
+    name: string;
+    phone?: string;
+    role: "agent" | "manager";
+    password?: string;
+    avatarBase64?: string;
+  }) => request<{ item: AgentAdminItem }>("/auth/agents", { method: "POST", body: JSON.stringify(body) }),
   updateAgent: (
     id: string,
-    body: { name?: string; role?: "agent" | "manager"; status?: "active" | "disabled"; resetPassword?: string },
+    body: {
+      name?: string;
+      phone?: string | null;
+      role?: "agent" | "manager";
+      status?: "active" | "disabled";
+      resetPassword?: string;
+      avatarBase64?: string;
+      clearAvatar?: boolean;
+    },
   ) =>
     request<{ item: AgentAdminItem }>(`/auth/agents/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+  updateProfile: (body: {
+    name?: string;
+    phone?: string | null;
+    avatarBase64?: string;
+    clearAvatar?: boolean;
+  }) => request<{ agent: Agent }>("/auth/profile", { method: "PATCH", body: JSON.stringify(body) }),
   changePassword: (body: { oldPassword: string; newPassword: string }) =>
     request<{ ok: boolean }>("/auth/change-password", { method: "POST", body: JSON.stringify(body) }),
 
@@ -427,8 +449,37 @@ export const api = {
   adopt: (body: { query: string; qaId: string; score: number; matchedOn: string; consultationNo?: string }) =>
     request<{ ok: boolean }>("/ai/adopt", { method: "POST", body: JSON.stringify(body) }),
 
-  listProducts: (params: { keyword?: string; category?: string; status?: string; page?: number; pageSize?: number } = {}) =>
-    request<{ items: ProductItem[]; total: number; categories: string[] }>(`/products${qs(params)}`),
+  listProducts: (params: {
+    view?: "pool" | "archive";
+    keyword?: string;
+    category?: string;
+    categoryL1?: string;
+    categoryL2?: string;
+    salesChannel?: string;
+    saleState?: string;
+    matchStatus?: string;
+    recommendMode?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}) =>
+    request<{
+      items: ProductItem[];
+      total: number;
+      categories: string[];
+      categoriesL1: string[];
+      categoriesL2: string[];
+      channels: string[];
+      saleStates: string[];
+      stats: {
+        totalArchive: number;
+        inPool: number;
+        onSale: number;
+        offSale: number;
+        offlineStore: number;
+        needsReview: number;
+      };
+    }>(`/products${qs(params)}`),
   getProduct: (id: string) =>
     request<{ item: ProductItem; relatedQas: QaItem[] }>(`/products/${encodeURIComponent(id)}`),
   createProduct: (body: {
@@ -441,6 +492,24 @@ export const api = {
     productUrl?: string;
     imageUrl?: string | null;
     highlights?: string | null;
+    salesChannel?: string;
+    skuCode?: string;
+    itemType?: string;
+    saleState?: string;
+    stock?: number;
+    categoryL1?: string;
+    categoryL2?: string;
+    productLine?: string;
+    unitSpec?: string;
+    packQty?: string;
+    dailyDosage?: string;
+    usageMethod?: string;
+    supplyDays?: string;
+    unit?: string;
+    isBundle?: boolean;
+    recommendMode?: "auto" | "force_in" | "force_out";
+    isPinned?: boolean;
+    matchStatus?: "matched" | "auto_inferred" | "manual";
   }) => request<{ item: ProductItem; created: boolean }>("/products", { method: "POST", body: JSON.stringify(body) }),
   updateProduct: (
     id: string,
@@ -453,6 +522,24 @@ export const api = {
       productUrl?: string;
       imageUrl?: string | null;
       highlights?: string | null;
+      salesChannel?: string;
+      skuCode?: string;
+      itemType?: string;
+      saleState?: string;
+      stock?: number;
+      categoryL1?: string;
+      categoryL2?: string;
+      productLine?: string;
+      unitSpec?: string;
+      packQty?: string;
+      dailyDosage?: string;
+      usageMethod?: string;
+      supplyDays?: string;
+      unit?: string;
+      isBundle?: boolean;
+      recommendMode?: "auto" | "force_in" | "force_out";
+      isPinned?: boolean;
+      matchStatus?: "matched" | "auto_inferred" | "manual";
     },
   ) =>
     request<{ item: ProductItem }>(`/products/${encodeURIComponent(id)}`, {
@@ -464,7 +551,18 @@ export const api = {
       "/products/import",
       { method: "POST", body: JSON.stringify({ csvText, strategy }) },
     ),
+  syncYouzanProducts: (body: { fileName: string; fileBase64: string }) =>
+    request<{
+      total: number;
+      inserted: number;
+      updated: number;
+      newlyOnSale: number;
+      newlyOffSale: number;
+      needsReviewCount: number;
+      errors: Array<{ row: number; message: string }>;
+    }>("/products/sync-youzan", { method: "POST", body: JSON.stringify(body) }),
   productTemplateUrl: () => "/api/products/template",
+  productExportUrl: () => "/api/products/export",
 
   listRecommendations: (params: {
     keyword?: string;
@@ -572,7 +670,59 @@ export const api = {
       "/knowledge/product/import",
       { method: "POST", body: JSON.stringify({ csvText }) },
     ),
+  uploadImportProductDocs: (body: {
+    fileName: string;
+    fileBase64: string;
+    dryRun?: boolean;
+    autoPublish?: boolean;
+  }) =>
+    request<{
+      fileName: string;
+      sheetName: string;
+      dryRun: boolean;
+      totalRows: number;
+      inserted: number;
+      skipped: number;
+      errors: Array<{ rowNo: number; message: string }>;
+      sample: Array<{
+        rowNo: number;
+        productName: string;
+        productCategory: string;
+        specification: string;
+        instructionsPreview: string;
+        action: "insert" | "skip";
+        reason?: string;
+      }>;
+    }>("/knowledge/product/import/upload", { method: "POST", body: JSON.stringify(body) }),
   productDocTemplateUrl: () => "/api/knowledge/product/template",
+  qaTemplateUrl: () => "/api/qa/template",
+  uploadImportQa: (body: {
+    fileName: string;
+    fileBase64: string;
+    dryRun?: boolean;
+    strategy?: "insert-only" | "upsert";
+    status?: "pending" | "draft" | "published";
+  }) =>
+    request<{
+      fileName: string;
+      sheetName: string;
+      dryRun: boolean;
+      totalRows: number;
+      inserted: number;
+      updated: number;
+      skipped: number;
+      errors: Array<{ rowNo: number; message: string }>;
+      sample: Array<{
+        rowNo: number;
+        id: string;
+        question: string;
+        category: string;
+        similarCount: number;
+        answerPreview: string;
+        action: "insert" | "update" | "skip";
+        reason?: string;
+      }>;
+    }>("/qa/import/upload", { method: "POST", body: JSON.stringify(body) }),
 
   listMedicalDocs: (params: { keyword?: string; docType?: string; evidenceLevel?: string; status?: string } = {}) =>
     request<{ items: MedicalDocItem[] }>(`/knowledge/medical${qs(params)}`),
